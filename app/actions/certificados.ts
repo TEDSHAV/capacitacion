@@ -3050,6 +3050,58 @@ export async function getBatchCertificateDetailsAction(
 }
 
 /**
+ * Look up a target OSI's details before confirming batch reassignment
+ */
+export async function lookupOsiForBatchReassignAction(nroOsi: string): Promise<{
+  found: boolean;
+  nro_osi?: string;
+  nombre_empresa?: string;
+  servicio?: string | null;
+  fecha_inicio_real?: string | null;
+}> {
+  const cleanTargetNro = nroOsi.trim().replace(/[^\d]/g, "");
+  if (!cleanTargetNro) return { found: false };
+
+  try {
+    const supabase = await createClient();
+    const { data: foundOsi } = await supabase
+      .from("v_osi_lista")
+      .select("nro_osi, nombre_empresa, servicio, fecha_inicio_real")
+      .eq("nro_osi", cleanTargetNro)
+      .maybeSingle();
+
+    if (foundOsi) {
+      return {
+        found: true,
+        nro_osi: String(foundOsi.nro_osi),
+        nombre_empresa: foundOsi.nombre_empresa || undefined,
+        servicio: foundOsi.servicio ?? null,
+        fecha_inicio_real: foundOsi.fecha_inicio_real ?? null,
+      };
+    }
+
+    const { data: formatoMatch } = await supabase
+      .from("v_osi_formato_completo")
+      .select("nro_osi, nombre_empresa")
+      .eq("nro_osi", cleanTargetNro)
+      .maybeSingle();
+
+    if (formatoMatch) {
+      return {
+        found: true,
+        nro_osi: String(formatoMatch.nro_osi),
+        nombre_empresa: formatoMatch.nombre_empresa || undefined,
+      };
+    }
+
+    return { found: false };
+  } catch (error) {
+    console.error("Error in lookupOsiForBatchReassignAction:", error);
+    return { found: false };
+  }
+}
+
+/**
  * Batch update certificates and carnets for a specific OSI number (and optionally a course/company)
  */
 export async function batchUpdateCertificatesAction(

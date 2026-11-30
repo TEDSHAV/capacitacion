@@ -12,6 +12,7 @@ import {
   getBatchCertificateDetailsAction,
   getFacilitatorsForFilters,
   getActiveCoursesForBatchEdit,
+  lookupOsiForBatchReassignAction,
 } from "@/app/actions/certificados";
 import { generateCarnetsForBatchAction } from "@/app/actions/carnets";
 import { toTitleCase } from "@/utils/string-utils";
@@ -104,6 +105,13 @@ export function BatchEditModal({
   const [batchStats, setBatchStats] = useState<BatchCarnetStats | null>(null);
   const [generateCarnets, setGenerateCarnets] = useState(false);
   const [generatingCarnetsDirectly, setGeneratingCarnetsDirectly] = useState(false);
+  const [checkingReassignOsi, setCheckingReassignOsi] = useState(false);
+  const [reassignConfirm, setReassignConfirm] = useState<{
+    targetNroOsi: string;
+    nombre_empresa?: string;
+    servicio?: string | null;
+    fecha_inicio_real?: string | null;
+  } | null>(null);
 
   const [updates, setUpdates] = useState<BatchUpdateData>({
     certificate_title: "",
@@ -419,19 +427,8 @@ export function BatchEditModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    const numericOsi = parseInt(osiNumber.replace(/[^\d]/g, ""));
-    if (isNaN(numericOsi) || !selectedOsiData) {
-      alert("Por favor seleccione un número de OSI válido");
-      return;
-    }
-
-    if (generateCarnets && (batchStats?.carnets_missing ?? 0) > 0 && !updates.fecha_vencimiento) {
-      alert("Para generar los carnets faltantes debe indicar la Fecha de Vencimiento.");
-      return;
-    }
+  const executeBatchUpdate = async (numericOsi: number) => {
+    if (!selectedOsiData) return;
 
     try {
       setLoading(true);
@@ -470,6 +467,7 @@ export function BatchEditModal({
         });
         setBatchStats(null);
         setGenerateCarnets(false);
+        setReassignConfirm(null);
         setCatalogCourseContent("");
         setSelectedOsiData(null);
         setSelectedFacilitator(null);
@@ -491,6 +489,56 @@ export function BatchEditModal({
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    const numericOsi = parseInt(osiNumber.replace(/[^\d]/g, ""));
+    if (isNaN(numericOsi) || !selectedOsiData) {
+      alert("Por favor seleccione un número de OSI válido");
+      return;
+    }
+
+    if (generateCarnets && (batchStats?.carnets_missing ?? 0) > 0 && !updates.fecha_vencimiento) {
+      alert("Para generar los carnets faltantes debe indicar la Fecha de Vencimiento.");
+      return;
+    }
+
+    const rawTargetOsi = updates.new_nro_osi?.trim() || "";
+    if (rawTargetOsi) {
+      const cleanTargetOsi = rawTargetOsi.replace(/[^\d]/g, "");
+      if (!cleanTargetOsi) {
+        alert("El nuevo número de OSI proporcionado no es válido.");
+        return;
+      }
+
+      if (cleanTargetOsi !== String(numericOsi)) {
+        try {
+          setCheckingReassignOsi(true);
+          const lookup = await lookupOsiForBatchReassignAction(cleanTargetOsi);
+          if (!lookup.found) {
+            alert(`No se encontró la OSI de destino con número ${cleanTargetOsi}. Verifique que exista en el sistema.`);
+            return;
+          }
+          setReassignConfirm({
+            targetNroOsi: lookup.nro_osi || cleanTargetOsi,
+            nombre_empresa: lookup.nombre_empresa,
+            servicio: lookup.servicio,
+            fecha_inicio_real: lookup.fecha_inicio_real,
+          });
+          return;
+        } catch (err) {
+          console.error("Error looking up target OSI:", err);
+          alert("Ocurrió un error al verificar la OSI de destino.");
+          return;
+        } finally {
+          setCheckingReassignOsi(false);
+        }
+      }
+    }
+
+    await executeBatchUpdate(numericOsi);
   };
 
   const formatDisplayDate = (d?: string | null) => {
@@ -1158,6 +1206,7 @@ export function BatchEditModal({
               });
               setBatchStats(null);
               setGenerateCarnets(false);
+              setReassignConfirm(null);
               setCatalogCourseContent("");
               setSelectedOsiData(null);
               setSelectedFacilitator(null);
@@ -1180,18 +1229,99 @@ export function BatchEditModal({
             type="submit"
             form="batch-edit-form"
             className="flex-1 h-12 rounded-xl font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-200 transition-all disabled:opacity-70 disabled:grayscale"
-            disabled={loading || !selectedOsiData || loadingDetails}
+            disabled={loading || checkingReassignOsi || !selectedOsiData || loadingDetails}
           >
-            {loading ? (
+            {loading || checkingReassignOsi ? (
               <div className="flex items-center gap-2">
                 <Loader2 className="h-5 w-5 animate-spin" />
-                <span>Actualizando...</span>
+                <span>{checkingReassignOsi ? "Verificando OSI..." : "Actualizando..."}</span>
               </div>
             ) : (
               "Actualizar Lote"
             )}
           </Button>
         </div>
+
+        {/* OSI Reassignment Confirmation Dialog */}
+        {reassignConfirm && selectedOsiData && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-amber-200 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                  <AlertCircle className="h-6 w-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-gray-900">
+                    Confirmar reasignación de OSI
+                  </h3>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    Está a punto de mover{" "}
+                    <span className="font-bold text-gray-900">
+                      {batchStats?.total_certificates ?? "todos los"} certificado(s)
+                    </span>{" "}
+                    y sus carnets asociados a otra OSI.
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-gray-50 rounded-xl p-3.5 border border-gray-200 space-y-2.5 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">
+                    OSI Actual (Origen)
+                  </span>
+                  <p className="font-bold text-gray-900">
+                    OSI {selectedOsiData.nro_osi} — {selectedOsiData.company_name}
+                  </p>
+                  <p className="text-gray-600">{selectedOsiData.course_name}</p>
+                </div>
+
+                <div className="border-t border-gray-200 pt-2.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">
+                    Nueva OSI (Destino)
+                  </span>
+                  <p className="font-bold text-amber-900">
+                    OSI {reassignConfirm.targetNroOsi}
+                    {reassignConfirm.nombre_empresa ? ` — ${reassignConfirm.nombre_empresa}` : ""}
+                  </p>
+                  {reassignConfirm.servicio && (
+                    <p className="text-gray-700">{reassignConfirm.servicio}</p>
+                  )}
+                  {reassignConfirm.fecha_inicio_real && (
+                    <p className="text-gray-500">
+                      Fecha ejecución: {formatDisplayDate(reassignConfirm.fecha_inicio_real)}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setReassignConfirm(null)}
+                  disabled={loading}
+                  className="flex-1 h-10 rounded-xl font-semibold border-gray-300"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  disabled={loading}
+                  onClick={async () => {
+                    const numericOsi = parseInt(osiNumber.replace(/[^\d]/g, ""));
+                    setReassignConfirm(null);
+                    if (!isNaN(numericOsi)) {
+                      await executeBatchUpdate(numericOsi);
+                    }
+                  }}
+                  className="flex-1 h-10 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 text-white"
+                >
+                  Sí, reasignar y actualizar
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
