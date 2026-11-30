@@ -106,11 +106,15 @@ export function BatchEditModal({
   const [generateCarnets, setGenerateCarnets] = useState(false);
   const [generatingCarnetsDirectly, setGeneratingCarnetsDirectly] = useState(false);
   const [checkingReassignOsi, setCheckingReassignOsi] = useState(false);
-  const [reassignConfirm, setReassignConfirm] = useState<{
-    targetNroOsi: string;
-    nombre_empresa?: string;
-    servicio?: string | null;
-    fecha_inicio_real?: string | null;
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    mode: "batch_update" | "direct_carnets";
+    reassignTarget?: {
+      targetNroOsi: string;
+      nombre_empresa?: string;
+      servicio?: string | null;
+      fecha_inicio_real?: string | null;
+    };
+    carnetsCount: number;
   } | null>(null);
 
   const [updates, setUpdates] = useState<BatchUpdateData>({
@@ -272,7 +276,7 @@ export function BatchEditModal({
           carnets_missing: (result.data as any).carnets_missing ?? 0,
         };
         setBatchStats(stats);
-        setGenerateCarnets(stats.carnets_missing > 0);
+        setGenerateCarnets(false);
       }
     } catch (error) {
       console.error("Error loading batch details:", error);
@@ -380,12 +384,8 @@ export function BatchEditModal({
     setUpdates((prev) => ({ ...prev, [field]: value }));
   };
 
-  const handleGenerateCarnetsDirectly = async () => {
-    if (!selectedOsiData) return;
-    if (!updates.fecha_vencimiento) {
-      alert("Por favor indique la Fecha de Vencimiento para poder generar los carnets.");
-      return;
-    }
+  const executeGenerateCarnetsDirectly = async () => {
+    if (!selectedOsiData || !updates.fecha_vencimiento) return;
 
     try {
       setGeneratingCarnetsDirectly(true);
@@ -425,6 +425,21 @@ export function BatchEditModal({
     } finally {
       setGeneratingCarnetsDirectly(false);
     }
+  };
+
+  const handleGenerateCarnetsDirectly = () => {
+    if (!selectedOsiData) return;
+    if (!updates.fecha_vencimiento) {
+      alert("Por favor indique la Fecha de Vencimiento para poder generar los carnets.");
+      return;
+    }
+    const missing = batchStats?.carnets_missing ?? 0;
+    if (missing <= 0) return;
+
+    setPendingConfirm({
+      mode: "direct_carnets",
+      carnetsCount: missing,
+    });
   };
 
   const executeBatchUpdate = async (numericOsi: number) => {
@@ -467,7 +482,7 @@ export function BatchEditModal({
         });
         setBatchStats(null);
         setGenerateCarnets(false);
-        setReassignConfirm(null);
+        setPendingConfirm(null);
         setCatalogCourseContent("");
         setSelectedOsiData(null);
         setSelectedFacilitator(null);
@@ -505,6 +520,17 @@ export function BatchEditModal({
       return;
     }
 
+    const willGenerateCarnets =
+      generateCarnets && (batchStats?.carnets_missing ?? 0) > 0;
+    let reassignTarget:
+      | {
+          targetNroOsi: string;
+          nombre_empresa?: string;
+          servicio?: string | null;
+          fecha_inicio_real?: string | null;
+        }
+      | undefined;
+
     const rawTargetOsi = updates.new_nro_osi?.trim() || "";
     if (rawTargetOsi) {
       const cleanTargetOsi = rawTargetOsi.replace(/[^\d]/g, "");
@@ -521,13 +547,12 @@ export function BatchEditModal({
             alert(`No se encontró la OSI de destino con número ${cleanTargetOsi}. Verifique que exista en el sistema.`);
             return;
           }
-          setReassignConfirm({
+          reassignTarget = {
             targetNroOsi: lookup.nro_osi || cleanTargetOsi,
             nombre_empresa: lookup.nombre_empresa,
             servicio: lookup.servicio,
             fecha_inicio_real: lookup.fecha_inicio_real,
-          });
-          return;
+          };
         } catch (err) {
           console.error("Error looking up target OSI:", err);
           alert("Ocurrió un error al verificar la OSI de destino.");
@@ -536,6 +561,15 @@ export function BatchEditModal({
           setCheckingReassignOsi(false);
         }
       }
+    }
+
+    if (reassignTarget || willGenerateCarnets) {
+      setPendingConfirm({
+        mode: "batch_update",
+        reassignTarget,
+        carnetsCount: willGenerateCarnets ? (batchStats?.carnets_missing ?? 0) : 0,
+      });
+      return;
     }
 
     await executeBatchUpdate(numericOsi);
@@ -1206,7 +1240,7 @@ export function BatchEditModal({
               });
               setBatchStats(null);
               setGenerateCarnets(false);
-              setReassignConfirm(null);
+              setPendingConfirm(null);
               setCatalogCourseContent("");
               setSelectedOsiData(null);
               setSelectedFacilitator(null);
@@ -1242,8 +1276,8 @@ export function BatchEditModal({
           </Button>
         </div>
 
-        {/* OSI Reassignment Confirmation Dialog */}
-        {reassignConfirm && selectedOsiData && (
+        {/* Confirmation Dialog for OSI Reassignment and/or Carnet Generation */}
+        {pendingConfirm && selectedOsiData && (
           <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
             <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-amber-200 space-y-4">
               <div className="flex items-start gap-3">
@@ -1252,14 +1286,16 @@ export function BatchEditModal({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-gray-900">
-                    Confirmar reasignación de OSI
+                    {pendingConfirm.reassignTarget && pendingConfirm.carnetsCount > 0
+                      ? "Confirmar reasignación y emisión de carnets"
+                      : pendingConfirm.reassignTarget
+                        ? "Confirmar reasignación de OSI"
+                        : "Confirmar generación de carnets PVC"}
                   </h3>
                   <p className="text-xs text-gray-600 mt-0.5">
-                    Está a punto de mover{" "}
-                    <span className="font-bold text-gray-900">
-                      {batchStats?.total_certificates ?? "todos los"} certificado(s)
-                    </span>{" "}
-                    y sus carnets asociados a otra OSI.
+                    {pendingConfirm.reassignTarget
+                      ? <>Está a punto de mover <span className="font-bold text-gray-900">{batchStats?.total_certificates ?? "todos los"} certificado(s)</span> y sus carnets asociados a otra OSI{pendingConfirm.carnetsCount > 0 ? <> y emitir <span className="font-bold text-purple-800">{pendingConfirm.carnetsCount} carnet(s) PVC</span></> : null}.</>
+                      : <>Está a punto de emitir <span className="font-bold text-purple-800">{pendingConfirm.carnetsCount} carnet(s) PVC</span> para este lote. Asegúrese de que el curso corresponda a emisión de carnet.</>}
                   </p>
                 </div>
               </div>
@@ -1267,7 +1303,7 @@ export function BatchEditModal({
               <div className="bg-gray-50 rounded-xl p-3.5 border border-gray-200 space-y-2.5 text-xs">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 block">
-                    OSI Actual (Origen)
+                    {pendingConfirm.reassignTarget ? "OSI Actual (Origen)" : "Lote Seleccionado"}
                   </span>
                   <p className="font-bold text-gray-900">
                     OSI {selectedOsiData.nro_osi} — {selectedOsiData.company_name}
@@ -1275,48 +1311,75 @@ export function BatchEditModal({
                   <p className="text-gray-600">{selectedOsiData.course_name}</p>
                 </div>
 
-                <div className="border-t border-gray-200 pt-2.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">
-                    Nueva OSI (Destino)
-                  </span>
-                  <p className="font-bold text-amber-900">
-                    OSI {reassignConfirm.targetNroOsi}
-                    {reassignConfirm.nombre_empresa ? ` — ${reassignConfirm.nombre_empresa}` : ""}
-                  </p>
-                  {reassignConfirm.servicio && (
-                    <p className="text-gray-700">{reassignConfirm.servicio}</p>
-                  )}
-                  {reassignConfirm.fecha_inicio_real && (
-                    <p className="text-gray-500">
-                      Fecha ejecución: {formatDisplayDate(reassignConfirm.fecha_inicio_real)}
+                {pendingConfirm.reassignTarget && (
+                  <div className="border-t border-gray-200 pt-2.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 block">
+                      Nueva OSI (Destino)
+                    </span>
+                    <p className="font-bold text-amber-900">
+                      OSI {pendingConfirm.reassignTarget.targetNroOsi}
+                      {pendingConfirm.reassignTarget.nombre_empresa ? ` — ${pendingConfirm.reassignTarget.nombre_empresa}` : ""}
                     </p>
-                  )}
-                </div>
+                    {pendingConfirm.reassignTarget.servicio && (
+                      <p className="text-gray-700">{pendingConfirm.reassignTarget.servicio}</p>
+                    )}
+                    {pendingConfirm.reassignTarget.fecha_inicio_real && (
+                      <p className="text-gray-500">
+                        Fecha ejecución: {formatDisplayDate(pendingConfirm.reassignTarget.fecha_inicio_real)}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {pendingConfirm.carnetsCount > 0 && (
+                  <div className="border-t border-gray-200 pt-2.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 block">
+                      Emisión de Carnets PVC
+                    </span>
+                    <p className="font-bold text-purple-900">
+                      Se generarán {pendingConfirm.carnetsCount} carnet(s) nuevo(s)
+                    </p>
+                    {updates.fecha_vencimiento && (
+                      <p className="text-gray-600">
+                        Vencimiento: {formatDisplayDate(updates.fecha_vencimiento)}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-3 pt-1">
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setReassignConfirm(null)}
-                  disabled={loading}
+                  onClick={() => setPendingConfirm(null)}
+                  disabled={loading || generatingCarnetsDirectly}
                   className="flex-1 h-10 rounded-xl font-semibold border-gray-300"
                 >
                   Cancelar
                 </Button>
                 <Button
                   type="button"
-                  disabled={loading}
+                  disabled={loading || generatingCarnetsDirectly}
                   onClick={async () => {
-                    const numericOsi = parseInt(osiNumber.replace(/[^\d]/g, ""));
-                    setReassignConfirm(null);
-                    if (!isNaN(numericOsi)) {
-                      await executeBatchUpdate(numericOsi);
+                    const actionMode = pendingConfirm.mode;
+                    setPendingConfirm(null);
+                    if (actionMode === "direct_carnets") {
+                      await executeGenerateCarnetsDirectly();
+                    } else {
+                      const numericOsi = parseInt(osiNumber.replace(/[^\d]/g, ""));
+                      if (!isNaN(numericOsi)) {
+                        await executeBatchUpdate(numericOsi);
+                      }
                     }
                   }}
                   className="flex-1 h-10 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 text-white"
                 >
-                  Sí, reasignar y actualizar
+                  {pendingConfirm.mode === "direct_carnets"
+                    ? "Sí, generar carnets"
+                    : pendingConfirm.reassignTarget
+                      ? "Sí, reasignar y actualizar"
+                      : "Sí, actualizar y generar"}
                 </Button>
               </div>
             </div>
