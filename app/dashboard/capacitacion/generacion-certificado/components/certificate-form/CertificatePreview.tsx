@@ -10,7 +10,10 @@ import { Button } from "@/components/ui/button";
 import { X, RefreshCw, ChevronRight, FileText } from "lucide-react";
 import { previewDocumentsServer } from "@/lib/document-server-actions";
 import { getPreviousParticipantsByOSIAction } from "@/app/actions/certificados";
-import { resolveShaSignatureImage } from "@/lib/sha-signature";
+import {
+  pickDefaultShaSignature,
+  resolveShaSignatureImage,
+} from "@/lib/sha-signature";
 
 interface CertificatePreviewProps {
   certificateData: CertificateGeneration;
@@ -408,9 +411,7 @@ export const CertificatePreview = ({
 
       // Add SHA signature if not already present (use cached signatures)
       if (!certificateData.sha_signature_id && signatures.length > 0) {
-        const activeSHASignature = signatures.find(
-          (sig: any) => sig.tipo === "representante_sha" && sig.is_active,
-        );
+        const activeSHASignature = pickDefaultShaSignature(signatures);
         if (activeSHASignature) {
           certificateDataWithSHA = {
             ...certificateData,

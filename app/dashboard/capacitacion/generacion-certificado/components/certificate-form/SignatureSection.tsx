@@ -2,6 +2,7 @@
 
 import { Signature, CertificateGeneration } from "@/types";
 import { FacilitatorSelection } from "@/app/dashboard/capacitacion/gestion-de-facilitadores/components/facilitator-selection";
+import { pickDefaultShaSignature } from "@/lib/sha-signature";
 
 interface SignatureSectionProps {
   shaSignatures: Signature[];
@@ -39,7 +40,7 @@ export const SignatureSection = ({
       );
       if (selected) return selected.nombre;
     }
-    const active = shaSignatures.find((sig: Signature) => sig.is_active);
+    const active = pickDefaultShaSignature(shaSignatures);
     return active?.nombre || "No hay firma SHA activa";
   })();
 

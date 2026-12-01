@@ -8,6 +8,7 @@ import {
 import {
   getCourseTemplatesByOSIAction,
 } from "@/app/actions/dropdown-data";
+import { pickDefaultShaSignature } from "@/lib/sha-signature";
 
 interface UseCertificateFormProps {
   certificateData: CertificateGeneration;
@@ -52,9 +53,7 @@ export function useCertificateForm({
   // Auto-select the active SHA signature if not set (handles initial load and form reset)
   useEffect(() => {
     if (shaSignatures.length > 0 && !certificateData.sha_signature_id) {
-      const activeShaSignature = shaSignatures.find(
-        (sig: any) => sig.is_active,
-      );
+      const activeShaSignature = pickDefaultShaSignature(shaSignatures);
       if (activeShaSignature) {
         onDataChange("sha_signature_id", activeShaSignature.id.toString());
         onDataChange("sha_signature_data", {

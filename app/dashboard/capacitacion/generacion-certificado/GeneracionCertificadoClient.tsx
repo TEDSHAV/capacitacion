@@ -24,7 +24,10 @@ import {
 } from "@/app/actions/certificados";
 import { getFacilitatorByOSI } from "@/app/actions/facilitador-portal";
 import { normalizeFacilitatorData } from "@/lib/facilitator-utils";
-import { resolveShaSignatureImage } from "@/lib/sha-signature";
+import {
+  pickDefaultShaSignature,
+  resolveShaSignatureImage,
+} from "@/lib/sha-signature";
 import { getCompaniesAndCities } from "@/app/actions/companies-cities";
 import { updateParticipant } from "@/app/actions/participants";
 import { generateDocumentsServer } from "@/lib/document-server-actions";
@@ -1211,9 +1214,7 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
 
             // If still no data, use the active SHA signature from server
             if (!shaSignatureDataToUse && initialData.signatures) {
-              const activeShaFromServer = initialData.signatures.find(
-                (sig: any) => sig.tipo === "representante_sha" && sig.is_active,
-              );
+              const activeShaFromServer = pickDefaultShaSignature(initialData.signatures);
               if (activeShaFromServer) {
                 shaSignatureDataToUse = activeShaFromServer;
               }
