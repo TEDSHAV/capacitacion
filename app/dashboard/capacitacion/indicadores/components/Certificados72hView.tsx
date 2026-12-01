@@ -65,10 +65,13 @@ function formatDate(s: string | null | undefined): string {
   });
 }
 
+const isLegacyMotivo = (motivo?: string | null) =>
+  /legado|sistema anterior/i.test(motivo || "");
+
 export default function Certificados72hView({ aggregates, rows, mesLabel, onRefresh }: Props) {
   const { addToast } = useToast();
   const [filterEstado, setFilterEstado] = useState<
-    IndicadorEstado | "ajustadas" | "otra_osi" | "agrupadas" | "demora_facilitador" | "posibles_duplicadas" | "all"
+    IndicadorEstado | "ajustadas" | "legado" | "otra_osi" | "agrupadas" | "demora_facilitador" | "posibles_duplicadas" | "all"
   >("all");
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearchTerm = useDebounce(searchTerm, 250);
@@ -114,6 +117,11 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
 
   const adjustedCount = useMemo(
     () => rows.filter((r) => r.fechaEjecucionAjustada || r.fechaEmisionAjustada || r.emitidoEnOtraOsi).length,
+    [rows]
+  );
+
+  const legadoCount = useMemo(
+    () => rows.filter((r) => r.fechaEmisionAjustada && isLegacyMotivo(r.motivoAjuste)).length,
     [rows]
   );
 
@@ -199,6 +207,8 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
 
     if (filterEstado === "ajustadas") {
       result = result.filter((r) => r.fechaEjecucionAjustada || r.fechaEmisionAjustada || r.emitidoEnOtraOsi);
+    } else if (filterEstado === "legado") {
+      result = result.filter((r) => r.fechaEmisionAjustada && isLegacyMotivo(r.motivoAjuste));
     } else if (filterEstado === "otra_osi") {
       result = result.filter((r) => r.emitidoEnOtraOsi);
     } else if (filterEstado === "agrupadas") {
@@ -674,6 +684,22 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
               Ajustadas ({adjustedCount})
             </button>
           )}
+
+          {legadoCount > 0 && (
+            <button
+              onClick={() =>
+                setFilterEstado(filterEstado === "legado" ? "all" : "legado")
+              }
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-lg transition-colors ${
+                filterEstado === "legado"
+                  ? "bg-slate-700 text-white font-semibold"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300/80"
+              }`}
+              title="OSIs con certificados emitidos en el sistema anterior (legado)"
+            >
+              <span>Sistema anterior ({legadoCount})</span>
+            </button>
+          )}
         </div>
 
         {/* Selector de Modo de Vista + Buscador Rápido */}
@@ -1092,14 +1118,23 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                                     <span>{r.nroOsiReferencia || "En otra OSI"}</span>
                                   </button>
                                 ) : r.fechaEmisionAjustada ? (
-                                  <span
-                                    className="inline-flex items-center px-1 py-0.2 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200"
-                                    title={`Fecha ajustada manualmente (Original: ${formatDate(
-                                      r.originalFechaEmision
-                                    )})`}
-                                  >
-                                    Ajustada
-                                  </span>
+                                  isLegacyMotivo(r.motivoAjuste) ? (
+                                    <span
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-300"
+                                      title={r.motivoAjuste || "Certificados emitidos en sistema anterior (legado)"}
+                                    >
+                                      Sistema anterior
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center px-1 py-0.2 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200"
+                                      title={`Fecha ajustada manualmente (Original: ${formatDate(
+                                        r.originalFechaEmision
+                                      )})`}
+                                    >
+                                      Ajustada
+                                    </span>
+                                  )
                                 ) : null}
                               </div>
                             </div>

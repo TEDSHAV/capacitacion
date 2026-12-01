@@ -59,6 +59,7 @@ function formatDateDisplay(s: string | null | undefined): string {
 }
 
 const MOTIVOS_SUGERIDOS = [
+  "Certificados emitidos en sistema anterior (legado)",
   "Carga tardía en sistema",
   "Servicio ejecutado en fecha real distinta",
   "Certificados emitidos previamente fuera de línea",
@@ -681,6 +682,22 @@ export default function EditarFechasModal({
                     <span className="text-sky-700 font-medium">Modificada manualmente</span>
                   )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const execFallback =
+                      fechaEjecucion ||
+                      (row.fechaEjecucion ? row.fechaEjecucion.slice(0, 10) : "") ||
+                      new Date().toISOString().slice(0, 10);
+                    setFechaEmision(execFallback);
+                    setMotivo("Certificados emitidos en sistema anterior (legado)");
+                  }}
+                  className="w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Marcar como emitido en sistema anterior (legado)</span>
+                </button>
               </div>
             )}
           </div>
