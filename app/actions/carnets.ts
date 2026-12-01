@@ -1196,3 +1196,267 @@ export async function generateCarnetsForBatchAction(
   }
 }
 
+/**
+ * Generate a single carnet for an individual active certificate (works for any course,
+ * including courses with emite_carnet = false or manual certificates without OSI).
+ */
+export async function generateSingleCarnetAction(
+  certificateId: number,
+  fechaVencimiento: string,
+  carnetTitle?: string,
+  carnetSubtitle?: string,
+): Promise<{ success: boolean; message: string; carnetId?: number }> {
+  try {
+    const supabase = await createClient();
+
+    if (!certificateId || isNaN(certificateId)) {
+      return { success: false, message: "ID de certificado inválido." };
+    }
+    if (!fechaVencimiento?.trim()) {
+      return {
+        success: false,
+        message: "Se requiere indicar una Fecha de Vencimiento para generar el carnet.",
+      };
+    }
+
+    const { data: cert, error: certError } = await supabase
+      .from("certificados")
+      .select(`
+        id,
+        uuid,
+        id_participante,
+        id_empresa,
+        id_curso,
+        nro_osi,
+        nro_control,
+        fecha_emision,
+        fecha_vencimiento,
+        calificacion,
+        is_active,
+        snapshot_contenido,
+        id_plantilla_carnet,
+        participantes_certificados (
+          id,
+          nombre,
+          cedula
+        ),
+        catalogo_servicios (
+          id,
+          nombre,
+          nota_aprobatoria
+        ),
+        empresas (
+          id,
+          razon_social
+        )
+      `)
+      .eq("id", certificateId)
+      .maybeSingle();
+
+    if (certError || !cert) {
+      return { success: false, message: "No se encontró el certificado." };
+    }
+    if (!cert.is_active) {
+      return {
+        success: false,
+        message: "No se puede generar carnet para un certificado anulado.",
+      };
+    }
+
+    const { data: existingCarnet } = await supabase
+      .from("carnets")
+      .select("id")
+      .eq("id_certificado", certificateId)
+      .eq("is_active", true)
+      .maybeSingle();
+
+    if (existingCarnet) {
+      return {
+        success: false,
+        message: "Este certificado ya posee un carnet activo.",
+      };
+    }
+
+    let snap: any = {};
+    if (cert.snapshot_contenido) {
+      try {
+        snap =
+          typeof cert.snapshot_contenido === "string"
+            ? JSON.parse(cert.snapshot_contenido)
+            : cert.snapshot_contenido;
+      } catch {
+        // ignore snapshot parse error
+      }
+    }
+
+    const servicio = Array.isArray(cert.catalogo_servicios)
+      ? cert.catalogo_servicios[0]
+      : (cert.catalogo_servicios as any);
+    const passingGrade = Number(
+      snap.certificado_detalles?.passing_grade ??
+        snap.curso?.nota_aprobatoria ??
+        servicio?.nota_aprobatoria ??
+        14,
+    );
+    const score = Number(
+      snap.participante?.score ??
+        snap.certificado?.calificacion ??
+        cert.calificacion ??
+        0,
+    );
+
+    if (score < passingGrade) {
+      return {
+        success: false,
+        message: `El participante no aprobó el curso (nota: ${score}, mínima: ${passingGrade}).`,
+      };
+    }
+
+    const { data: defaultTemplate } = await supabase
+      .from("plantillas_carnets")
+      .select("id")
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    let osiIdFromDb: number | null = null;
+    if (cert.nro_osi != null) {
+      const cleanOsi = String(cert.nro_osi).replace(/[^\d]/g, "");
+      const { data: osiRow } = await supabase
+        .from("v_osi_formato_completo")
+        .select("id_osi")
+        .eq("nro_osi", cleanOsi)
+        .limit(1)
+        .maybeSingle();
+      if (osiRow?.id_osi) {
+        osiIdFromDb = osiRow.id_osi;
+      } else {
+        const { data: ejecRow } = await supabase
+          .from("ejecucion_osi")
+          .select("id")
+          .eq("nro_osi_secuencial", cleanOsi)
+          .limit(1)
+          .maybeSingle();
+        if (ejecRow?.id) osiIdFromDb = ejecRow.id;
+      }
+    }
+
+    const participante = Array.isArray(cert.participantes_certificados)
+      ? cert.participantes_certificados[0]
+      : (cert.participantes_certificados as any);
+    const empresa = Array.isArray(cert.empresas)
+      ? cert.empresas[0]
+      : (cert.empresas as any);
+
+    const participantName =
+      participante?.nombre ||
+      snap.participante?.nombre ||
+      snap.nombre_participante ||
+      "";
+    const participantCedula =
+      participante?.cedula ||
+      snap.participante?.cedula ||
+      snap.cedula_participante ||
+      "";
+    const courseTitle =
+      carnetTitle?.trim() ||
+      snap.certificado_detalles?.carnet_title ||
+      snap.carnet_title ||
+      snap.certificado_detalles?.title ||
+      snap.certificate_title ||
+      snap.titulo_curso ||
+      servicio?.nombre ||
+      "";
+    const courseSubtitle =
+      carnetSubtitle?.trim() ||
+      snap.certificado_detalles?.carnet_subtitle ||
+      snap.carnet_subtitle ||
+      snap.certificado_detalles?.subtitle ||
+      snap.certificate_subtitle ||
+      snap.subtitulo_curso ||
+      null;
+    const companyNameResolved =
+      snap.osi?.cliente_nombre_empresa ||
+      snap.cliente?.nombre_empresa ||
+      empresa?.razon_social ||
+      snap.empresa?.razon_social ||
+      snap.empresa_participante ||
+      null;
+
+    const formatDateStr = (dateInput: any) => {
+      if (!dateInput) return "";
+      if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
+        return dateInput;
+      }
+      const d = new Date(dateInput);
+      if (isNaN(d.getTime())) return "";
+      return d.toISOString().split("T")[0];
+    };
+
+    const emissionDate =
+      formatDateStr(
+        snap.certificado_detalles?.date ||
+          snap.certificado?.fecha_emision ||
+          cert.fecha_emision,
+      ) || new Date().toISOString().split("T")[0];
+    const expiryDate = formatDateStr(fechaVencimiento);
+
+    const carnetData: CarnetGeneration & { uuid?: string } = {
+      id_certificado: cert.id,
+      id_participante: cert.id_participante || participante?.id || snap.participante?.id || 0,
+      id_empresa: cert.id_empresa || snap.empresa?.id || snap.id_empresa || null,
+      id_curso: cert.id_curso || snap.id_curso || snap.curso?.id || null,
+      id_osi:
+        snap.osi?.id_osi ||
+        snap.osi?.id ||
+        snap.id_osi ||
+        snap.osi_data?.id ||
+        osiIdFromDb ||
+        null,
+      titulo_curso: courseTitle,
+      subtitulo_curso: courseSubtitle,
+      fecha_emision: emissionDate,
+      fecha_vencimiento: expiryDate,
+      nombre_participante: participantName,
+      cedula_participante: participantCedula,
+      empresa_participante: companyNameResolved,
+      id_plantilla_carnet:
+        cert.id_plantilla_carnet ||
+        snap.id_plantilla_carnet ||
+        snap.plantilla?.id_plantilla_carnet ||
+        defaultTemplate?.id ||
+        null,
+      nro_control: cert.nro_control || 0,
+      uuid: cert.uuid,
+    };
+
+    const result = await saveCarnetsToDatabase([carnetData], [cert.id]);
+    if (!result.success) {
+      return { success: false, message: result.message };
+    }
+
+    if (cert.fecha_vencimiento !== expiryDate) {
+      await supabase
+        .from("certificados")
+        .update({ fecha_vencimiento: expiryDate })
+        .eq("id", cert.id);
+    }
+
+    revalidatePath("/dashboard/capacitacion/gestion-certificados");
+    revalidatePath("/dashboard/capacitacion/gestion-osi");
+
+    return {
+      success: true,
+      message: `Carnet generado exitosamente para ${participantName}.`,
+      carnetId: result.carnetIds?.[0],
+    };
+  } catch (error) {
+    console.error("Error in generateSingleCarnetAction:", error);
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : "Error inesperado al generar carnet",
+    };
+  }
+}
+

@@ -4,7 +4,7 @@ import { memo, useState, useEffect, useRef } from "react";
 import { toTitleCase } from "@/utils/string-utils";
 import { CertificateManagement } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Loader2, Pencil, Ban, RotateCcw } from "lucide-react";
+import { Loader2, Pencil, Ban, RotateCcw, CreditCard, Check } from "lucide-react";
 
 interface CertificateTableProps {
   certificates: CertificateManagement[];
@@ -15,6 +15,7 @@ interface CertificateTableProps {
   onEditCertificate?: (certificate: CertificateManagement) => void;
   onAnularCertificate?: (certificate: CertificateManagement) => void;
   onReactivarCertificate?: (certificate: CertificateManagement) => void;
+  onGenerateCarnet?: (certificate: CertificateManagement) => void;
   onScoreUpdate?: (
     certificateId: number,
     newScore: number,
@@ -31,6 +32,7 @@ function CertificateTableComponent({
   onEditCertificate,
   onAnularCertificate,
   onReactivarCertificate,
+  onGenerateCarnet,
   onScoreUpdate,
   headerActions,
 }: CertificateTableProps) {
@@ -472,6 +474,25 @@ function CertificateTableComponent({
                       >
                         Editar
                       </button>
+                    )}
+                    {onGenerateCarnet && certificate.is_active && !certificate.has_active_carnet && (
+                      <button
+                        onClick={() => onGenerateCarnet(certificate)}
+                        className="w-full text-xs text-center py-1 px-2 rounded border border-purple-200 text-purple-700 bg-purple-50/60 hover:bg-purple-100 hover:border-purple-300 transition-colors flex items-center justify-center gap-1 font-medium"
+                        title="Generar carnet PVC para este participante"
+                      >
+                        <CreditCard className="h-3 w-3" />
+                        Carnet
+                      </button>
+                    )}
+                    {certificate.is_active && certificate.has_active_carnet && (
+                      <span
+                        className="w-full inline-flex items-center justify-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        title="Este certificado ya tiene un carnet PVC activo"
+                      >
+                        <Check className="h-2.5 w-2.5" />
+                        Carnet
+                      </span>
                     )}
                     {onAnularCertificate && certificate.is_active && (
                       <button

@@ -10,6 +10,7 @@ import CertificatePaginationComponent from "./components/certificate-pagination"
 import { BatchEditModal } from "./components/batch-edit-modal";
 import { AnularCertificateModal } from "./components/anular-certificate-modal";
 import { ReactivarCertificateModal } from "./components/reactivar-certificate-modal";
+import { GenerateCarnetModal } from "./components/generate-carnet-modal";
 import {
   getCertificatesForManagement,
   getCompaniesForFilters,
@@ -54,6 +55,11 @@ export default function GestionCertificadosPage() {
   // --- Reactivación modal state ---
   const [isReactivarOpen, setIsReactivarOpen] = useState(false);
   const [reactivarCertificate, setReactivarCertificate] =
+    useState<CertificateManagement | null>(null);
+
+  // --- Generate single carnet modal state ---
+  const [isGenerateCarnetOpen, setIsGenerateCarnetOpen] = useState(false);
+  const [carnetCertificate, setCarnetCertificate] =
     useState<CertificateManagement | null>(null);
 
   // Filter options
@@ -233,6 +239,23 @@ export default function GestionCertificadosPage() {
     [reloadCerts, addToast],
   );
 
+  // --- Generate single carnet handlers ---
+  const handleGenerateCarnet = useCallback(
+    (certificate: CertificateManagement) => {
+      setCarnetCertificate(certificate);
+      setIsGenerateCarnetOpen(true);
+    },
+    [],
+  );
+
+  const handleGenerateCarnetSuccess = useCallback(
+    (message: string) => {
+      reloadCerts();
+      addToast(message, "success", 5000);
+    },
+    [reloadCerts, addToast],
+  );
+
   const totalPages = Math.ceil(totalCount / itemsPerPage);
 
   return (
@@ -275,6 +298,7 @@ export default function GestionCertificadosPage() {
         onEditCertificate={handleEditCertificate}
         onAnularCertificate={handleAnularCertificate}
         onReactivarCertificate={handleReactivarCertificate}
+        onGenerateCarnet={handleGenerateCarnet}
         onScoreUpdate={handleScoreUpdate}
         headerActions={
           <Button
@@ -329,6 +353,14 @@ export default function GestionCertificadosPage() {
         onClose={() => setIsReactivarOpen(false)}
         onSuccess={handleReactivarSuccess}
         certificate={reactivarCertificate}
+      />
+
+      {/* Generate Single Carnet Modal */}
+      <GenerateCarnetModal
+        isOpen={isGenerateCarnetOpen}
+        onClose={() => setIsGenerateCarnetOpen(false)}
+        onSuccess={handleGenerateCarnetSuccess}
+        certificate={carnetCertificate}
       />
     </div>
   );

@@ -1322,6 +1322,7 @@ export interface CertificateManagement {
   nro_osi: number | null;
   qr_code: string | null;
   snapshot_contenido: string | null;
+  has_active_carnet?: boolean;
   // Joined fields
   participantes_certificados?: {
     id: number;
@@ -1416,6 +1417,7 @@ export interface Carnet {
   empresa_participante: string | null;
   qr_code: string | null;
   snapshot_contenido: string | null;
+  has_active_carnet?: boolean;
   created_at: string;
   is_active: boolean;
 

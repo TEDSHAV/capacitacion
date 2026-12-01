@@ -2547,6 +2547,23 @@ export async function getCertificatesForManagement(
     // fields via optional chaining, so missing columns are safe at runtime).
     const certificates = (data || []) as unknown as CertificateManagement[];
 
+    const pageCertIds = certificates.map((c) => c.id);
+    if (pageCertIds.length > 0) {
+      const { data: activeCarnets } = await supabase
+        .from("carnets")
+        .select("id_certificado")
+        .in("id_certificado", pageCertIds)
+        .eq("is_active", true);
+      const activeSet = new Set(
+        (activeCarnets || [])
+          .map((c) => c.id_certificado)
+          .filter((id): id is number => id != null),
+      );
+      for (const cert of certificates) {
+        cert.has_active_carnet = activeSet.has(cert.id);
+      }
+    }
+
     const totalCount = count || 0;
 
     return {
