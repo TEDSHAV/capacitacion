@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Trash2, Edit, Check, X, Star, Power, Search, Users, ShieldCheck } from "lucide-react";
+import { Trash2, Edit, Check, X, Star, Power, Search, Users, ShieldCheck, ChevronLeft, ChevronRight } from "lucide-react";
 import { toTitleCase } from "@/utils/string-utils";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Signature, Facilitador } from "@/types";
@@ -13,6 +13,59 @@ interface SignatureListProps {
   facilitadores: Facilitador[];
   onSignatureDeleted: () => void;
   refreshKey: number;
+}
+
+const CARDS_PER_PAGE = 9;
+const MISSING_PER_PAGE = 15;
+
+function PaginationBar({
+  total,
+  page,
+  perPage,
+  onPageChange,
+}: {
+  total: number;
+  page: number;
+  perPage: number;
+  onPageChange: (p: number) => void;
+}) {
+  const totalPages = Math.ceil(total / perPage);
+  if (totalPages <= 1) return null;
+
+  const start = (page - 1) * perPage + 1;
+  const end = Math.min(page * perPage, total);
+
+  return (
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4 pt-3 border-t border-gray-100 text-xs text-gray-600">
+      <span>
+        Mostrando <strong>{start}</strong>–<strong>{end}</strong> de{" "}
+        <strong>{total}</strong>
+      </span>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.max(1, page - 1))}
+          disabled={page === 1}
+          className="h-7 px-2 inline-flex items-center gap-1 rounded border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+          Anterior
+        </button>
+        <span className="px-2.5 font-medium text-gray-700">
+          Página {page} de {totalPages}
+        </span>
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+          disabled={page >= totalPages}
+          className="h-7 px-2 inline-flex items-center gap-1 rounded border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          Siguiente
+          <ChevronRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export const SignatureListOptimized = ({
@@ -26,6 +79,10 @@ export const SignatureListOptimized = ({
   const [activeTab, setActiveTab] = useState<"facilitadores" | "staff">("facilitadores");
   const [searchQuery, setSearchQuery] = useState("");
   const [isComboOpen, setIsComboOpen] = useState(false);
+  const [facPage, setFacPage] = useState(1);
+  const [missingPage, setMissingPage] = useState(1);
+  const [shaActivePage, setShaActivePage] = useState(1);
+  const [shaInactivePage, setShaInactivePage] = useState(1);
   const [facilitadoresState, setFacilitadoresState] = useState<Facilitador[]>(
     facilitadores || [],
   );
@@ -235,6 +292,13 @@ export const SignatureListOptimized = ({
     );
   }, [inactiveSHASignatures, normalizedQuery]);
 
+  useEffect(() => {
+    setFacPage(1);
+    setMissingPage(1);
+    setShaActivePage(1);
+    setShaInactivePage(1);
+  }, [activeTab, searchQuery]);
+
   // Unique names for combobox dropdown in the active tab
   const comboNameOptions = useMemo(() => {
     const names =
@@ -264,6 +328,24 @@ export const SignatureListOptimized = ({
     inactiveSHASignatures,
     normalizedQuery,
   ]);
+
+  const pagedFacilitadoresWithSignatures = filteredFacilitadoresWithSignatures.slice(
+    (facPage - 1) * CARDS_PER_PAGE,
+    facPage * CARDS_PER_PAGE,
+  );
+  const pagedFacilitatorsWithoutSignatures =
+    filteredFacilitatorsWithoutSignatures.slice(
+      (missingPage - 1) * MISSING_PER_PAGE,
+      missingPage * MISSING_PER_PAGE,
+    );
+  const pagedActiveSHASignatures = filteredActiveSHASignatures.slice(
+    (shaActivePage - 1) * CARDS_PER_PAGE,
+    shaActivePage * CARDS_PER_PAGE,
+  );
+  const pagedInactiveSHASignatures = filteredInactiveSHASignatures.slice(
+    (shaInactivePage - 1) * CARDS_PER_PAGE,
+    shaInactivePage * CARDS_PER_PAGE,
+  );
 
   if (loading) {
     return (
@@ -400,7 +482,7 @@ export const SignatureListOptimized = ({
                 Firmas de Facilitadores
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredFacilitadoresWithSignatures.map((item: any) => (
+                {pagedFacilitadoresWithSignatures.map((item: any) => (
               <div
                 key={item.signature.id}
                 className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow"
@@ -447,6 +529,12 @@ export const SignatureListOptimized = ({
               </div>
             ))}
           </div>
+          <PaginationBar
+            total={filteredFacilitadoresWithSignatures.length}
+            page={facPage}
+            perPage={CARDS_PER_PAGE}
+            onPageChange={setFacPage}
+          />
         </div>
       )}
 
@@ -457,7 +545,7 @@ export const SignatureListOptimized = ({
               </h3>
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {filteredFacilitatorsWithoutSignatures.map((facilitador: any) => (
+                  {pagedFacilitatorsWithoutSignatures.map((facilitador: any) => (
                     <div
                       key={facilitador.id}
                       className="flex items-center space-x-3 p-2 bg-white rounded border border-amber-100"
@@ -472,6 +560,12 @@ export const SignatureListOptimized = ({
                 <p className="text-xs text-amber-700 mt-3">
                   Estos facilitadores aún no tienen firma registrada.
                 </p>
+                <PaginationBar
+                  total={filteredFacilitatorsWithoutSignatures.length}
+                  page={missingPage}
+                  perPage={MISSING_PER_PAGE}
+                  onPageChange={setMissingPage}
+                />
               </div>
             </div>
           )}
@@ -494,7 +588,7 @@ export const SignatureListOptimized = ({
                 {signatureTypeLabels["representante_sha"]} - Activos
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredActiveSHASignatures.map((signature: Signature) => (
+                {pagedActiveSHASignatures.map((signature: Signature) => (
               <div
                 key={signature.id}
                 className="border border-green-200 rounded-lg p-4 hover:shadow-md transition-shadow bg-green-50"
@@ -584,6 +678,12 @@ export const SignatureListOptimized = ({
               </div>
             ))}
           </div>
+          <PaginationBar
+            total={filteredActiveSHASignatures.length}
+            page={shaActivePage}
+            perPage={CARDS_PER_PAGE}
+            onPageChange={setShaActivePage}
+          />
         </div>
       )}
 
@@ -593,7 +693,7 @@ export const SignatureListOptimized = ({
                 {signatureTypeLabels["representante_sha"]} - Inactivos
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredInactiveSHASignatures.map((signature: Signature) => (
+                {pagedInactiveSHASignatures.map((signature: Signature) => (
               <div
                 key={signature.id}
                 className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow bg-gray-50"
@@ -657,6 +757,12 @@ export const SignatureListOptimized = ({
               </div>
             ))}
           </div>
+          <PaginationBar
+            total={filteredInactiveSHASignatures.length}
+            page={shaInactivePage}
+            perPage={CARDS_PER_PAGE}
+            onPageChange={setShaInactivePage}
+          />
         </div>
       )}
 
