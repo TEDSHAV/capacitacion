@@ -246,6 +246,7 @@ export default function GeneracionCertificadoClient({
         osi_data: snapshot?.osi || osi,
         certificate_title:
           snapshot?.certificado_detalles?.title ||
+          certificate.catalogo_servicios?.nombre ||
           certificate.cursos?.nombre ||
           "",
         certificate_subtitle: snapshot?.certificado_detalles?.subtitle || "",
@@ -265,6 +266,7 @@ export default function GeneracionCertificadoClient({
           "original-course",
         course_content:
           snapshot?.certificado_detalles?.course_content ||
+          certificate.catalogo_servicios?.contenido_curso ||
           certificate.cursos?.contenido_curso ||
           "",
         participants: [
@@ -290,6 +292,8 @@ export default function GeneracionCertificadoClient({
           certificate.fecha_emision || new Date().toISOString().split("T")[0],
         horas_estimadas:
           snapshot?.certificado_detalles?.horas_estimadas ||
+          certificate.catalogo_servicios?.carga_horaria_std ||
+          course?.horas_estimadas ||
           certificate.cursos?.horas_estimadas,
         facilitator_id: certificate.id_facilitador?.toString(),
         facilitator_data: snapshot?.firmas?.facilitator_data,

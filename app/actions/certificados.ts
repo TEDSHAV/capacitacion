@@ -1971,9 +1971,9 @@ export const getCertificateForEdit = cache(async (certificateId: number) => {
       .select(
         `
         *,
-        participantes_certificados!inner(*),
-        catalogo_servicios!inner(*),
-        empresas!inner(*)
+        participantes_certificados(*),
+        catalogo_servicios(*),
+        empresas(*)
       `,
       )
       .eq("id", certificateId)
