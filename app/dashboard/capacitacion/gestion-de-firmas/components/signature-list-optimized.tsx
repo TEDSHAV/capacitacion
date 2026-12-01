@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Trash2, Edit, Check, X } from "lucide-react";
+import { Trash2, Edit, Check, X, Star, Power } from "lucide-react";
 import { toTitleCase } from "@/utils/string-utils";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Signature, Facilitador } from "@/types";
@@ -320,7 +320,7 @@ export const SignatureListOptimized = ({
                       "es-ES",
                     )}
                   </p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="space-y-2 pt-1">
                     {!signature.es_representante_sha && (
                       <button
                         onClick={() =>
@@ -330,31 +330,36 @@ export const SignatureListOptimized = ({
                           )
                         }
                         disabled={loading}
-                        className="flex-1 px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="w-full h-8 px-3 inline-flex items-center justify-center gap-1.5 bg-blue-600 text-white text-xs font-medium rounded-md shadow-xs hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Usar esta firma como Representante SHA en Capacitación sin desactivar las demás"
                       >
+                        <Star className="h-3.5 w-3.5" />
                         Establecer como Principal
                       </button>
                     )}
-                    <button
-                      onClick={() =>
-                        handleDeactivate(
-                          signature.id.toString(),
-                          signature.nombre,
-                        )
-                      }
-                      disabled={loading}
-                      className="flex-1 px-3 py-1 bg-amber-600 text-white text-sm rounded hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      Desactivar
-                    </button>
-                    <button
-                      onClick={() => handleDelete(signature.id.toString())}
-                      disabled={loading}
-                      className="flex-1 px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {loading ? "Eliminando..." : "Eliminar"}
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        onClick={() =>
+                          handleDeactivate(
+                            signature.id.toString(),
+                            signature.nombre,
+                          )
+                        }
+                        disabled={loading}
+                        className="h-8 px-2.5 inline-flex items-center justify-center gap-1.5 bg-white border border-amber-300 text-amber-700 text-xs font-medium rounded-md hover:bg-amber-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        Desactivar
+                      </button>
+                      <button
+                        onClick={() => handleDelete(signature.id.toString())}
+                        disabled={loading}
+                        className="h-8 px-2.5 inline-flex items-center justify-center gap-1.5 bg-white border border-red-200 text-red-600 text-xs font-medium rounded-md hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {loading ? "Eliminando..." : "Eliminar"}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
