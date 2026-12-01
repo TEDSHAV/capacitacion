@@ -426,6 +426,11 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
         if (m) parentNumericOsi = parseInt(m[0], 10);
       }
 
+      // Direct manual emission date adjustment (e.g. legacy system or administrative override)
+      if (!hasCerts && ajuste?.fecha_emision) {
+        hasCerts = true;
+      }
+
       if (!hasCerts && isEmitidoEnOtraOsi) {
         // If parent OSI has certificates issued, then child OSI is covered
         if (parentNumericOsi && osisWithCertificates.has(parentNumericOsi)) {
