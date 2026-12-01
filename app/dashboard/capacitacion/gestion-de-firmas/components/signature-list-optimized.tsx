@@ -127,7 +127,7 @@ export const SignatureListOptimized = ({
   const handleActivate = (id: string, signatureName: string) => {
     confirm({
       title: "Activar Firma",
-      message: `¿Estás seguro de que quieres activar la firma de "${signatureName}"?`,
+      message: `¿Estás seguro de que quieres activar la firma de "${signatureName}" como única firma SHA activa?`,
       confirmLabel: "Activar",
       variant: "warning",
       onConfirm: async () => {
@@ -141,6 +141,28 @@ export const SignatureListOptimized = ({
           onSignatureDeleted();
         } catch (error) {
           console.error("Activate error:", error);
+        }
+      },
+    });
+  };
+
+  const handleDeactivate = (id: string, signatureName: string) => {
+    confirm({
+      title: "Desactivar Firma",
+      message: `¿Estás seguro de que quieres desactivar la firma de "${signatureName}"?`,
+      confirmLabel: "Desactivar",
+      variant: "warning",
+      onConfirm: async () => {
+        try {
+          const response = await fetch(`/api/signatures/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ activate: false }),
+          });
+          if (!response.ok) throw new Error("Error al desactivar la firma");
+          onSignatureDeleted();
+        } catch (error) {
+          console.error("Deactivate error:", error);
         }
       },
     });
@@ -269,13 +291,42 @@ export const SignatureListOptimized = ({
                       "es-ES",
                     )}
                   </p>
-                  <button
-                    onClick={() => handleDelete(signature.id.toString())}
-                    disabled={loading}
-                    className="w-full px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {loading ? "Eliminando..." : "Eliminar"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    {activeSHASignatures.length > 1 && (
+                      <button
+                        onClick={() =>
+                          handleActivate(
+                            signature.id.toString(),
+                            signature.nombre,
+                          )
+                        }
+                        disabled={loading}
+                        className="flex-1 px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        title="Activar esta firma y desactivar las demás"
+                      >
+                        Dejar como única activa
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        handleDeactivate(
+                          signature.id.toString(),
+                          signature.nombre,
+                        )
+                      }
+                      disabled={loading}
+                      className="flex-1 px-3 py-1 bg-amber-600 text-white text-sm rounded hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Desactivar
+                    </button>
+                    <button
+                      onClick={() => handleDelete(signature.id.toString())}
+                      disabled={loading}
+                      className="flex-1 px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {loading ? "Eliminando..." : "Eliminar"}
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
