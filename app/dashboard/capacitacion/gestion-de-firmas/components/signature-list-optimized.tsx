@@ -124,10 +124,32 @@ export const SignatureListOptimized = ({
     });
   };
 
+  const handleSetRepresentanteSha = (id: string, signatureName: string) => {
+    confirm({
+      title: "Establecer Representante SHA Principal",
+      message: `¿Establecer la firma de "${signatureName}" como Representante SHA principal para Capacitación? (Las demás firmas seguirán activas para otros módulos.)`,
+      confirmLabel: "Establecer",
+      variant: "warning",
+      onConfirm: async () => {
+        try {
+          const response = await fetch(`/api/signatures/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ setRepresentanteSha: true }),
+          });
+          if (!response.ok) throw new Error("Error al establecer representante SHA");
+          onSignatureDeleted();
+        } catch (error) {
+          console.error("Set representante SHA error:", error);
+        }
+      },
+    });
+  };
+
   const handleActivate = (id: string, signatureName: string) => {
     confirm({
       title: "Activar Firma",
-      message: `¿Estás seguro de que quieres activar la firma de "${signatureName}" como única firma SHA activa?`,
+      message: `¿Estás seguro de que quieres activar la firma de "${signatureName}"?`,
       confirmLabel: "Activar",
       variant: "warning",
       onConfirm: async () => {
@@ -278,13 +300,20 @@ export const SignatureListOptimized = ({
                   )}
                 </div>
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <p className="font-medium text-gray-900">
                       {signature.nombre}
                     </p>
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                      Activo
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {signature.es_representante_sha && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 border border-blue-200">
+                          Principal SHA
+                        </span>
+                      )}
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                        Activo
+                      </span>
+                    </div>
                   </div>
                   <p className="text-sm text-gray-500">
                     {new Date(signature.fecha_creacion).toLocaleDateString(
@@ -292,19 +321,19 @@ export const SignatureListOptimized = ({
                     )}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {activeSHASignatures.length > 1 && (
+                    {!signature.es_representante_sha && (
                       <button
                         onClick={() =>
-                          handleActivate(
+                          handleSetRepresentanteSha(
                             signature.id.toString(),
                             signature.nombre,
                           )
                         }
                         disabled={loading}
                         className="flex-1 px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                        title="Activar esta firma y desactivar las demás"
+                        title="Usar esta firma como Representante SHA en Capacitación sin desactivar las demás"
                       >
-                        Dejar como única activa
+                        Establecer como Principal
                       </button>
                     )}
                     <button

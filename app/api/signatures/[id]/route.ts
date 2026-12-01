@@ -46,18 +46,9 @@ export async function PATCH(
     const id = parseInt(resolvedParams.id);
 
     const body = await request.json();
-    const { activate } = body;
+    const { activate, setRepresentanteSha } = body;
 
-    if (typeof activate !== "boolean") {
-      return NextResponse.json(
-        { error: "activate field is required and must be boolean" },
-        { status: 400 },
-      );
-    }
-
-    // If activating, check if there's already an active signature of the same type
-    if (activate) {
-      // First get the signature type
+    if (setRepresentanteSha === true) {
       const { data: signature, error: fetchError } = await supabase
         .from("firmas")
         .select("tipo")
@@ -71,27 +62,52 @@ export async function PATCH(
         );
       }
 
-      // For SHA representatives, ensure only one is active at a time
-      if (signature.tipo === "representante_sha") {
-        // Deactivate all other SHA representative signatures
-        await supabase
-          .from("firmas")
-          .update({
-            is_active: false,
-            fecha_actualizacion: new Date().toISOString(),
-          })
-          .eq("tipo", "representante_sha")
-          .neq("id", id);
-      }
+      // Clear es_representante_sha on all other rows without touching their is_active flag
+      await supabase
+        .from("firmas")
+        .update({
+          es_representante_sha: false,
+          fecha_actualizacion: new Date().toISOString(),
+        })
+        .eq("tipo", "representante_sha")
+        .neq("id", id);
+
+      const { error: updateError } = await supabase
+        .from("firmas")
+        .update({
+          es_representante_sha: true,
+          is_active: true,
+          fecha_actualizacion: new Date().toISOString(),
+        })
+        .eq("id", id);
+
+      if (updateError) throw updateError;
+
+      return NextResponse.json({
+        success: true,
+        message: "Representante SHA principal actualizado",
+      });
     }
 
-    // Update the signature
+    if (typeof activate !== "boolean") {
+      return NextResponse.json(
+        { error: "activate or setRepresentanteSha field is required" },
+        { status: 400 },
+      );
+    }
+
+    // Update the signature's is_active flag without deactivating other rows
+    const updatePayload: Record<string, any> = {
+      is_active: activate,
+      fecha_actualizacion: new Date().toISOString(),
+    };
+    if (!activate) {
+      updatePayload.es_representante_sha = false;
+    }
+
     const { error: updateError } = await supabase
       .from("firmas")
-      .update({
-        is_active: activate,
-        fecha_actualizacion: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq("id", id);
 
     if (updateError) {

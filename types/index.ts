@@ -437,6 +437,7 @@ export interface Signature {
   fecha_creacion: string;
   fecha_actualizacion: string;
   is_active: boolean;
+  es_representante_sha?: boolean;
 }
 
 export enum SignatureType {

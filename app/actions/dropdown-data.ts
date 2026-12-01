@@ -10,7 +10,7 @@ const getSignaturesForDropdown = cache(async () => {
   try {
     const { data, error } = await supabase
       .from("firmas")
-      .select("id, nombre, tipo, url_imagen, is_active")
+      .select("id, nombre, tipo, url_imagen, is_active, es_representante_sha")
       .eq("is_active", true)
       .order("nombre");
 

@@ -44,8 +44,10 @@ export function pickDefaultShaSignature(
     Boolean(s?.is_active && (!s?.tipo || s?.tipo === "representante_sha")),
   );
   return (
+    activeSha.find((s: any) => s?.es_representante_sha === true) ||
     activeSha.find((s: any) =>
       String(s?.nombre || "").toLowerCase().includes("francis martinez"),
-    ) || activeSha[0]
+    ) ||
+    activeSha[0]
   );
 }

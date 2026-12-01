@@ -75,22 +75,22 @@ export async function POST(request: NextRequest) {
       signatureName = name.trim();
     }
 
-    // If it's a representante_sha signature, deactivate all existing ones first
+    // If it's a representante_sha signature, clear es_representante_sha on existing ones
+    // without touching their is_active flag (other modules rely on is_active)
     if (type === "representante_sha") {
-      const { error: deactivateError } = await supabase
+      const { error: clearError } = await supabase
         .from("firmas")
         .update({
-          is_active: false,
+          es_representante_sha: false,
           fecha_actualizacion: new Date().toISOString(),
         })
         .eq("tipo", "representante_sha");
 
-      if (deactivateError) {
+      if (clearError) {
         console.error(
-          "Error deactivating existing representante_sha signatures:",
-          deactivateError,
+          "Error clearing es_representante_sha on existing signatures:",
+          clearError,
         );
-        // Don't fail the operation, but log the error
       }
     }
 
@@ -107,6 +107,7 @@ export async function POST(request: NextRequest) {
           fecha_creacion: new Date().toISOString(),
           fecha_actualizacion: new Date().toISOString(),
           is_active: true,
+          es_representante_sha: type === "representante_sha",
         },
       ])
       .select()
