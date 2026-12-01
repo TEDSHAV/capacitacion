@@ -2870,11 +2870,13 @@ export async function getBatchCertificateDetailsAction(
         snapshot_contenido, 
         fecha_emision, 
         fecha_vencimiento,
+        calificacion,
         id_facilitador,
         id_curso,
         id_empresa,
+        participantes_certificados(id, nombre, cedula),
         empresas(razon_social),
-        catalogo_servicios(nombre, contenido_curso)
+        catalogo_servicios(nombre, contenido_curso, nota_aprobatoria)
       `)
       .eq("nro_osi", osiNumber)
       .eq("is_active", true);
@@ -3012,15 +3014,71 @@ export async function getBatchCertificateDetailsAction(
     const batchCertIds = matchingCerts.map((r: any) => r.id);
     const totalCertificates = batchCertIds.length;
 
-    let totalCarnets = 0;
+    const existingCarnetCertIds = new Set<number>();
     if (batchCertIds.length > 0) {
-      const { count } = await supabase
+      const { data: existingCarnets } = await supabase
         .from("carnets")
-        .select("id", { count: "exact", head: true })
+        .select("id_certificado")
         .in("id_certificado", batchCertIds)
         .eq("is_active", true);
-      totalCarnets = count ?? 0;
+      for (const c of existingCarnets || []) {
+        if (c.id_certificado != null) {
+          existingCarnetCertIds.add(c.id_certificado);
+        }
+      }
     }
+    const totalCarnets = existingCarnetCertIds.size;
+
+    const missing_carnet_participants = matchingCerts
+      .filter((r: any) => !existingCarnetCertIds.has(r.id))
+      .map((r: any) => {
+        let snap: any = {};
+        if (r.snapshot_contenido) {
+          try {
+            snap =
+              typeof r.snapshot_contenido === "string"
+                ? JSON.parse(r.snapshot_contenido)
+                : r.snapshot_contenido;
+          } catch {}
+        }
+        const participante = Array.isArray(r.participantes_certificados)
+          ? r.participantes_certificados[0]
+          : r.participantes_certificados;
+        const servicio = Array.isArray(r.catalogo_servicios)
+          ? r.catalogo_servicios[0]
+          : r.catalogo_servicios;
+        const notaAprobatoria = Number(
+          snap?.certificado_detalles?.passing_grade ??
+            snap?.curso?.nota_aprobatoria ??
+            servicio?.nota_aprobatoria ??
+            14,
+        );
+        const calificacion = Number(
+          snap?.participante?.score ??
+            snap?.certificado?.calificacion ??
+            r.calificacion ??
+            0,
+        );
+        const nombre =
+          participante?.nombre ||
+          snap?.participante?.nombre ||
+          snap?.nombre_participante ||
+          "Participante sin nombre";
+        const cedula =
+          participante?.cedula ||
+          snap?.participante?.cedula ||
+          snap?.cedula_participante ||
+          "";
+        return {
+          certificate_id: r.id as number,
+          nombre: String(nombre),
+          cedula: String(cedula),
+          calificacion,
+          nota_aprobatoria: notaAprobatoria,
+          approved: calificacion >= notaAprobatoria,
+        };
+      })
+      .sort((a: any, b: any) => a.nombre.localeCompare(b.nombre));
 
     const carnetsMissing = Math.max(0, totalCertificates - totalCarnets);
 
@@ -3041,6 +3099,7 @@ export async function getBatchCertificateDetailsAction(
         total_certificates: totalCertificates,
         total_carnets: totalCarnets,
         carnets_missing: carnetsMissing,
+        missing_carnet_participants,
       }
     };
   } catch (error) {
@@ -3449,6 +3508,9 @@ export async function batchUpdateCertificatesAction(
           effectiveCompany,
           effectiveIdEmpresa,
           updates.date || emissionDate || undefined,
+          updates.carnet_certificate_ids,
+          updates.carnet_title,
+          updates.carnet_subtitle,
         );
         if (carnetGenResult.success) {
           generatedCarnetsCount = carnetGenResult.generatedCount || 0;

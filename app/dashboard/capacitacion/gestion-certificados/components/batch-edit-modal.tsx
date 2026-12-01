@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { BatchUpdateData } from "@/types";
+import { BatchMissingCarnetParticipant, BatchUpdateData } from "@/types";
 import {
   batchUpdateCertificatesAction,
   getOSIsWithCertificatesAction,
@@ -103,6 +103,12 @@ export function BatchEditModal({
     carnets_missing: number;
   }
   const [batchStats, setBatchStats] = useState<BatchCarnetStats | null>(null);
+  const [missingCarnetParticipants, setMissingCarnetParticipants] = useState<
+    BatchMissingCarnetParticipant[]
+  >([]);
+  const [selectedCarnetCertIds, setSelectedCarnetCertIds] = useState<Set<number>>(
+    new Set(),
+  );
   const [generateCarnets, setGenerateCarnets] = useState(false);
   const [generatingCarnetsDirectly, setGeneratingCarnetsDirectly] = useState(false);
   const [checkingReassignOsi, setCheckingReassignOsi] = useState(false);
@@ -275,7 +281,13 @@ export function BatchEditModal({
           total_carnets: (result.data as any).total_carnets ?? 0,
           carnets_missing: (result.data as any).carnets_missing ?? 0,
         };
+        const missingList: BatchMissingCarnetParticipant[] =
+          (result.data as any).missing_carnet_participants ?? [];
         setBatchStats(stats);
+        setMissingCarnetParticipants(missingList);
+        setSelectedCarnetCertIds(
+          new Set(missingList.filter((p) => p.approved).map((p) => p.certificate_id)),
+        );
         setGenerateCarnets(false);
       }
     } catch (error) {
@@ -384,8 +396,33 @@ export function BatchEditModal({
     setUpdates((prev) => ({ ...prev, [field]: value }));
   };
 
+  const toggleCarnetParticipant = (certificateId: number) => {
+    setSelectedCarnetCertIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(certificateId)) next.delete(certificateId);
+      else next.add(certificateId);
+      return next;
+    });
+  };
+
+  const selectAllApprovedCarnetParticipants = () => {
+    setSelectedCarnetCertIds(
+      new Set(
+        missingCarnetParticipants
+          .filter((p) => p.approved)
+          .map((p) => p.certificate_id),
+      ),
+    );
+  };
+
+  const clearCarnetParticipants = () => {
+    setSelectedCarnetCertIds(new Set());
+  };
+
   const executeGenerateCarnetsDirectly = async () => {
     if (!selectedOsiData || !updates.fecha_vencimiento) return;
+    const selectedIds = Array.from(selectedCarnetCertIds);
+    if (selectedIds.length === 0) return;
 
     try {
       setGeneratingCarnetsDirectly(true);
@@ -396,6 +433,9 @@ export function BatchEditModal({
         selectedOsiData.company_name,
         selectedOsiData.id_empresa,
         selectedOsiData.fecha_emision || undefined,
+        selectedIds,
+        updates.carnet_title,
+        updates.carnet_subtitle,
       );
 
       if (res.success) {
@@ -413,6 +453,12 @@ export function BatchEditModal({
             total_carnets: (refreshed.data as any).total_carnets ?? 0,
             carnets_missing: (refreshed.data as any).carnets_missing ?? 0,
           });
+          const missingList: BatchMissingCarnetParticipant[] =
+            (refreshed.data as any).missing_carnet_participants ?? [];
+          setMissingCarnetParticipants(missingList);
+          setSelectedCarnetCertIds(
+            new Set(missingList.filter((p) => p.approved).map((p) => p.certificate_id)),
+          );
           setGenerateCarnets(false);
         }
         onSuccess();
@@ -433,12 +479,15 @@ export function BatchEditModal({
       alert("Por favor indique la Fecha de Vencimiento para poder generar los carnets.");
       return;
     }
-    const missing = batchStats?.carnets_missing ?? 0;
-    if (missing <= 0) return;
+    const selectedCount = selectedCarnetCertIds.size;
+    if (selectedCount <= 0) {
+      alert("Seleccione al menos un participante aprobado para generar carnets.");
+      return;
+    }
 
     setPendingConfirm({
       mode: "direct_carnets",
-      carnetsCount: missing,
+      carnetsCount: selectedCount,
     });
   };
 
@@ -447,10 +496,13 @@ export function BatchEditModal({
 
     try {
       setLoading(true);
+      const selectedIds = Array.from(selectedCarnetCertIds);
       const updatesToSend: BatchUpdateData = {
         ...updates,
         new_nro_osi: updates.new_nro_osi?.trim() || undefined,
-        generate_missing_carnets: generateCarnets && (batchStats?.carnets_missing ?? 0) > 0,
+        generate_missing_carnets: generateCarnets && selectedIds.length > 0,
+        carnet_certificate_ids:
+          generateCarnets && selectedIds.length > 0 ? selectedIds : undefined,
       };
 
       const result = await batchUpdateCertificatesAction(
@@ -481,6 +533,8 @@ export function BatchEditModal({
           new_nro_osi: "",
         });
         setBatchStats(null);
+        setMissingCarnetParticipants([]);
+        setSelectedCarnetCertIds(new Set());
         setGenerateCarnets(false);
         setPendingConfirm(null);
         setCatalogCourseContent("");
@@ -515,13 +569,13 @@ export function BatchEditModal({
       return;
     }
 
-    if (generateCarnets && (batchStats?.carnets_missing ?? 0) > 0 && !updates.fecha_vencimiento) {
+    const selectedCarnetCount = selectedCarnetCertIds.size;
+    if (generateCarnets && selectedCarnetCount > 0 && !updates.fecha_vencimiento) {
       alert("Para generar los carnets faltantes debe indicar la Fecha de Vencimiento.");
       return;
     }
 
-    const willGenerateCarnets =
-      generateCarnets && (batchStats?.carnets_missing ?? 0) > 0;
+    const willGenerateCarnets = generateCarnets && selectedCarnetCount > 0;
     let reassignTarget:
       | {
           targetNroOsi: string;
@@ -567,7 +621,7 @@ export function BatchEditModal({
       setPendingConfirm({
         mode: "batch_update",
         reassignTarget,
-        carnetsCount: willGenerateCarnets ? (batchStats?.carnets_missing ?? 0) : 0,
+        carnetsCount: willGenerateCarnets ? selectedCarnetCount : 0,
       });
       return;
     }
@@ -991,9 +1045,76 @@ export function BatchEditModal({
 
                     {batchStats.carnets_missing > 0 ? (
                       <div className="space-y-2.5 pt-1 border-t border-purple-100/70">
-                        <p className="text-xs text-gray-600">
-                          Hay <strong>{batchStats.carnets_missing}</strong> certificado{batchStats.carnets_missing > 1 ? "s" : ""} sin carnet en este lote.
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs text-gray-600">
+                            Hay <strong>{batchStats.carnets_missing}</strong> certificado{batchStats.carnets_missing > 1 ? "s" : ""} sin carnet en este lote ({selectedCarnetCertIds.size} seleccionado{selectedCarnetCertIds.size === 1 ? "" : "s"}).
+                          </p>
+                          <div className="flex items-center gap-2 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={selectAllApprovedCarnetParticipants}
+                              disabled={loading || generatingCarnetsDirectly}
+                              className="text-purple-700 hover:text-purple-900 font-semibold hover:underline disabled:opacity-50"
+                            >
+                              Seleccionar aprobados
+                            </button>
+                            <span className="text-gray-300">|</span>
+                            <button
+                              type="button"
+                              onClick={clearCarnetParticipants}
+                              disabled={loading || generatingCarnetsDirectly}
+                              className="text-gray-600 hover:text-gray-900 font-medium hover:underline disabled:opacity-50"
+                            >
+                              Limpiar
+                            </button>
+                          </div>
+                        </div>
+
+                        {missingCarnetParticipants.length > 0 && (
+                          <div className="max-h-44 overflow-y-auto bg-white rounded-lg border border-purple-100 divide-y divide-gray-100">
+                            {missingCarnetParticipants.map((p) => {
+                              const checked = selectedCarnetCertIds.has(p.certificate_id);
+                              return (
+                                <label
+                                  key={p.certificate_id}
+                                  className={`flex items-center justify-between gap-2 px-3 py-2 text-xs ${
+                                    p.approved
+                                      ? "cursor-pointer hover:bg-purple-50/40"
+                                      : "opacity-60 cursor-not-allowed bg-gray-50/70"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={!p.approved || loading || generatingCarnetsDirectly}
+                                      onChange={() => toggleCarnetParticipant(p.certificate_id)}
+                                      className="h-3.5 w-3.5 text-purple-600 focus:ring-purple-500 border-gray-300 rounded shrink-0"
+                                    />
+                                    <span className="font-medium text-gray-800 truncate">
+                                      {p.nombre}
+                                    </span>
+                                    {p.cedula && (
+                                      <span className="text-[11px] text-gray-400 shrink-0">
+                                        {p.cedula}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[11px] text-gray-500">
+                                      Nota: {p.calificacion}
+                                    </span>
+                                    {!p.approved && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">
+                                        No aprobó
+                                      </span>
+                                    )}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-purple-100 shadow-sm">
                           <label className="flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer select-none">
@@ -1002,18 +1123,29 @@ export function BatchEditModal({
                               checked={generateCarnets}
                               onChange={(e) => setGenerateCarnets(e.target.checked)}
                               className="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded"
-                              disabled={loading || generatingCarnetsDirectly}
+                              disabled={loading || generatingCarnetsDirectly || selectedCarnetCertIds.size === 0}
                             />
-                            <span>Generar carnets faltantes al actualizar el lote</span>
+                            <span>Generar carnets seleccionados al actualizar el lote</span>
                           </label>
 
                           <Button
                             type="button"
                             size="sm"
                             onClick={handleGenerateCarnetsDirectly}
-                            disabled={loading || generatingCarnetsDirectly || !updates.fecha_vencimiento}
+                            disabled={
+                              loading ||
+                              generatingCarnetsDirectly ||
+                              !updates.fecha_vencimiento ||
+                              selectedCarnetCertIds.size === 0
+                            }
                             className="h-8 px-3 text-xs bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-lg shadow-sm shrink-0"
-                            title={!updates.fecha_vencimiento ? "Indique primero la Fecha de Vencimiento arriba" : "Generar carnets ahora"}
+                            title={
+                              !updates.fecha_vencimiento
+                                ? "Indique primero la Fecha de Vencimiento arriba"
+                                : selectedCarnetCertIds.size === 0
+                                  ? "Seleccione al menos un participante"
+                                  : "Generar carnets ahora"
+                            }
                           >
                             {generatingCarnetsDirectly ? (
                               <>
@@ -1023,7 +1155,7 @@ export function BatchEditModal({
                             ) : (
                               <>
                                 <CreditCard className="h-3.5 w-3.5 mr-1.5" />
-                                Generar {batchStats.carnets_missing} carnet{batchStats.carnets_missing > 1 ? "s" : ""} ahora
+                                Generar {selectedCarnetCertIds.size} carnet{selectedCarnetCertIds.size === 1 ? "" : "s"} ahora
                               </>
                             )}
                           </Button>

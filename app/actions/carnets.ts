@@ -720,6 +720,9 @@ export async function generateCarnetsForBatchAction(
   companyName?: string,
   idEmpresa?: number | null,
   emissionDate?: string | null,
+  selectedCertificateIds?: number[],
+  customCarnetTitle?: string,
+  customCarnetSubtitle?: string,
 ): Promise<{
   success: boolean;
   message: string;
@@ -847,9 +850,21 @@ export async function generateCarnetsForBatchAction(
       (existingCarnets || []).map((c) => c.id_certificado),
     );
 
+    const selectedCertIdSet =
+      selectedCertificateIds !== undefined ? new Set(selectedCertificateIds) : null;
+
+    if (selectedCertIdSet && selectedCertIdSet.size === 0) {
+      return {
+        success: false,
+        message: "No se seleccionaron certificados para generar carnets.",
+        generatedCount: 0,
+      };
+    }
+
     // Only consider eligible certificates where participant approved (score >= passingGrade)
     const missingCerts = certificates.filter((c) => {
       if (existingCertIdSet.has(c.id)) return false;
+      if (selectedCertIdSet && !selectedCertIdSet.has(c.id)) return false;
 
       let snap: any = {};
       if (c.snapshot_contenido) {
@@ -1001,6 +1016,9 @@ export async function generateCarnetsForBatchAction(
         "";
 
       const courseTitle =
+        customCarnetTitle?.trim() ||
+        snap.certificado_detalles?.carnet_title ||
+        snap.carnet_title ||
         snap.certificado_detalles?.title ||
         snap.certificate_title ||
         snap.titulo_curso ||
@@ -1010,6 +1028,9 @@ export async function generateCarnetsForBatchAction(
         "";
 
       const courseSubtitle =
+        customCarnetSubtitle?.trim() ||
+        snap.certificado_detalles?.carnet_subtitle ||
+        snap.carnet_subtitle ||
         snap.certificado_detalles?.subtitle ||
         snap.certificate_subtitle ||
         snap.subtitulo_curso ||

@@ -1263,6 +1263,15 @@ export interface ParticipantLookupResponse {
   statistics: ParticipantStatistics;
 }
 
+export interface BatchMissingCarnetParticipant {
+  certificate_id: number;
+  nombre: string;
+  cedula: string;
+  calificacion: number;
+  nota_aprobatoria: number;
+  approved: boolean;
+}
+
 export interface BatchUpdateData {
   certificate_title?: string;
   certificate_subtitle?: string;
@@ -1275,6 +1284,7 @@ export interface BatchUpdateData {
   id_facilitador?: string;
   course_content?: string;
   generate_missing_carnets?: boolean;
+  carnet_certificate_ids?: number[];
   new_nro_osi?: string;
   id_curso?: number;
 }
