@@ -110,6 +110,14 @@ export default function OSIDetailsModalV2({
         cert.titulo_curso ||
         "Sin curso";
 
+      const subtitle = (
+        snapshot?.certificado_detalles?.subtitle ||
+        snapshot?.certificate_subtitle ||
+        snapshot?.subtitulo_curso ||
+        ""
+      ).trim();
+      const subtitleKey = subtitle.toLowerCase();
+
       // Try to get company from snapshot (which supports company override per batch) or DB join
       const rawCompany =
         snapshot?.osi?.cliente_nombre_empresa ||
@@ -122,13 +130,14 @@ export default function OSIDetailsModalV2({
       const company = rawCompany.trim();
       const companyKey = company.toLowerCase();
 
-      const key = `${date}_${course}_${companyKey}`;
+      const key = `${date}_${course}_${subtitleKey}_${companyKey}`;
 
       if (!batchMap.has(key)) {
         batchMap.set(key, {
           id: key,
           date,
           course,
+          subtitle,
           company,
           id_curso: cert.id_curso || snapshot?.curso?.id || snapshot?.certificado?.id_curso || null,
           id_empresa: cert.id_empresa || null,
@@ -314,7 +323,14 @@ export default function OSIDetailsModalV2({
                                 <Archive className="w-5 h-5 text-blue-600" />
                               </div>
                               <div>
-                                <h5 className="font-bold text-gray-900 text-sm">{batch.course}</h5>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h5 className="font-bold text-gray-900 text-sm">{batch.course}</h5>
+                                  {batch.subtitle && (
+                                    <span className="text-[11px] font-semibold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
+                                      {batch.subtitle}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="flex flex-wrap items-center gap-2 mt-1">
                                   {batch.company && (
                                     <span className="text-xs font-semibold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
