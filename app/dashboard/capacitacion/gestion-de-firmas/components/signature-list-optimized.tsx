@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Trash2, Edit, Check, X, Star, Power } from "lucide-react";
+import { Trash2, Edit, Check, X, Star, Power, Search, Users, ShieldCheck } from "lucide-react";
 import { toTitleCase } from "@/utils/string-utils";
 import { useConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Signature, Facilitador } from "@/types";
@@ -23,6 +23,9 @@ export const SignatureListOptimized = ({
 }: SignatureListProps) => {
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<"facilitadores" | "staff">("facilitadores");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isComboOpen, setIsComboOpen] = useState(false);
   const [facilitadoresState, setFacilitadoresState] = useState<Facilitador[]>(
     facilitadores || [],
   );
@@ -195,6 +198,73 @@ export const SignatureListOptimized = ({
     representante_sha: "Representante SHA",
   };
 
+  const normalizeText = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim();
+
+  const normalizedQuery = normalizeText(searchQuery);
+
+  const filteredFacilitadoresWithSignatures = useMemo(() => {
+    if (!normalizedQuery) return facilitadoresWithSignatures;
+    return facilitadoresWithSignatures.filter((item: any) =>
+      normalizeText(item.nombre_apellido || "").includes(normalizedQuery),
+    );
+  }, [facilitadoresWithSignatures, normalizedQuery]);
+
+  const filteredFacilitatorsWithoutSignatures = useMemo(() => {
+    if (!normalizedQuery) return facilitatorsWithoutSignatures;
+    return facilitatorsWithoutSignatures.filter((f: any) =>
+      normalizeText(f.nombre_apellido || "").includes(normalizedQuery),
+    );
+  }, [facilitatorsWithoutSignatures, normalizedQuery]);
+
+  const filteredActiveSHASignatures = useMemo(() => {
+    if (!normalizedQuery) return activeSHASignatures;
+    return activeSHASignatures.filter((s: Signature) =>
+      normalizeText(s.nombre || "").includes(normalizedQuery),
+    );
+  }, [activeSHASignatures, normalizedQuery]);
+
+  const filteredInactiveSHASignatures = useMemo(() => {
+    if (!normalizedQuery) return inactiveSHASignatures;
+    return inactiveSHASignatures.filter((s: Signature) =>
+      normalizeText(s.nombre || "").includes(normalizedQuery),
+    );
+  }, [inactiveSHASignatures, normalizedQuery]);
+
+  // Unique names for combobox dropdown in the active tab
+  const comboNameOptions = useMemo(() => {
+    const names =
+      activeTab === "facilitadores"
+        ? [
+            ...facilitadoresWithSignatures.map((i: any) =>
+              toTitleCase(i.nombre_apellido || ""),
+            ),
+            ...facilitatorsWithoutSignatures.map((f: any) =>
+              toTitleCase(f.nombre_apellido || ""),
+            ),
+          ]
+        : [
+            ...activeSHASignatures.map((s) => s.nombre),
+            ...inactiveSHASignatures.map((s) => s.nombre),
+          ];
+    const unique = Array.from(new Set(names.filter(Boolean))).sort((a, b) =>
+      a.localeCompare(b),
+    );
+    if (!normalizedQuery) return unique;
+    return unique.filter((n) => normalizeText(n).includes(normalizedQuery));
+  }, [
+    activeTab,
+    facilitadoresWithSignatures,
+    facilitatorsWithoutSignatures,
+    activeSHASignatures,
+    inactiveSHASignatures,
+    normalizedQuery,
+  ]);
+
   if (loading) {
     return (
       <div className="bg-white border border-gray-200 rounded-lg p-6">
@@ -207,18 +277,130 @@ export const SignatureListOptimized = ({
 
   return (
     <div className="bg-white border border-gray-200 rounded-lg p-6">
-      <h2 className="text-lg font-semibold text-gray-900 mb-6">
-        Firmas Registradas
-      </h2>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+        <h2 className="text-lg font-semibold text-gray-900">
+          Firmas Registradas
+        </h2>
 
-      {/* Facilitators with signatures */}
-      {facilitadoresWithSignatures.length > 0 && (
-        <div className="mb-8">
-          <h3 className="text-md font-medium text-gray-900 mb-4">
-            Firmas de Facilitadores
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {facilitadoresWithSignatures.map((item: any) => (
+        {/* Name Search Combobox */}
+        <div className="relative w-full md:w-72">
+          <div className="relative">
+            <Search className="h-4 w-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsComboOpen(true);
+              }}
+              onFocus={() => setIsComboOpen(true)}
+              onBlur={() => setTimeout(() => setIsComboOpen(false), 150)}
+              placeholder={
+                activeTab === "facilitadores"
+                  ? "Buscar facilitador por nombre..."
+                  : "Buscar personal SHA por nombre..."
+              }
+              className="w-full h-9 pl-9 pr-8 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setIsComboOpen(false);
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                title="Limpiar búsqueda"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {isComboOpen && comboNameOptions.length > 0 && (
+            <div className="absolute z-20 mt-1 w-full max-h-56 overflow-y-auto bg-white border border-gray-200 rounded-md shadow-lg py-1">
+              {comboNameOptions.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setSearchQuery(name);
+                    setIsComboOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-700 truncate"
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tabs: Facilitadores vs Personal SHA */}
+      <div className="flex items-center gap-2 border-b border-gray-200 mb-6">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("facilitadores");
+            setSearchQuery("");
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors -mb-px ${
+            activeTab === "facilitadores"
+              ? "border-blue-600 text-blue-600"
+              : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          <span>Facilitadores</span>
+          <span
+            className={`px-2 py-0.5 text-xs rounded-full ${
+              activeTab === "facilitadores"
+                ? "bg-blue-100 text-blue-700"
+                : "bg-gray-100 text-gray-600"
+            }`}
+          >
+            {facilitadoresWithSignatures.length + facilitatorsWithoutSignatures.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("staff");
+            setSearchQuery("");
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors -mb-px ${
+            activeTab === "staff"
+              ? "border-blue-600 text-blue-600"
+              : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
+          }`}
+        >
+          <ShieldCheck className="h-4 w-4" />
+          <span>Personal SHA (Representante)</span>
+          <span
+            className={`px-2 py-0.5 text-xs rounded-full ${
+              activeTab === "staff"
+                ? "bg-blue-100 text-blue-700"
+                : "bg-gray-100 text-gray-600"
+            }`}
+          >
+            {activeSHASignatures.length + inactiveSHASignatures.length}
+          </span>
+        </button>
+      </div>
+
+      {/* TAB 1: Facilitators */}
+      {activeTab === "facilitadores" && (
+        <>
+          {filteredFacilitadoresWithSignatures.length > 0 && (
+            <div className="mb-8">
+              <h3 className="text-md font-medium text-gray-900 mb-4">
+                Firmas de Facilitadores
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredFacilitadoresWithSignatures.map((item: any) => (
               <div
                 key={item.signature.id}
                 className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow"
@@ -268,14 +450,51 @@ export const SignatureListOptimized = ({
         </div>
       )}
 
-      {/* Active SHA Signatures */}
-      {activeSHASignatures.length > 0 && (
-        <div className="mb-8">
-          <h3 className="text-md font-medium text-gray-900 mb-4">
-            {signatureTypeLabels["representante_sha"]} - Activos
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {activeSHASignatures.map((signature: Signature) => (
+          {filteredFacilitatorsWithoutSignatures.length > 0 && (
+            <div className="mb-8">
+              <h3 className="text-md font-medium text-gray-900 mb-4">
+                Facilitadores sin Firma
+              </h3>
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {filteredFacilitatorsWithoutSignatures.map((facilitador: any) => (
+                    <div
+                      key={facilitador.id}
+                      className="flex items-center space-x-3 p-2 bg-white rounded border border-amber-100"
+                    >
+                      <div className="w-2 h-2 rounded-full bg-amber-400"></div>
+                      <span className="text-sm text-gray-700">
+                        {toTitleCase(facilitador.nombre_apellido || "")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-amber-700 mt-3">
+                  Estos facilitadores aún no tienen firma registrada.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {filteredFacilitadoresWithSignatures.length === 0 &&
+            filteredFacilitatorsWithoutSignatures.length === 0 && (
+              <p className="text-sm text-gray-500 text-center py-8">
+                No se encontraron facilitadores con ese nombre.
+              </p>
+            )}
+        </>
+      )}
+
+      {/* TAB 2: Staff / Representante SHA */}
+      {activeTab === "staff" && (
+        <>
+          {filteredActiveSHASignatures.length > 0 && (
+            <div className="mb-8">
+              <h3 className="text-md font-medium text-gray-900 mb-4">
+                {signatureTypeLabels["representante_sha"]} - Activos
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredActiveSHASignatures.map((signature: Signature) => (
               <div
                 key={signature.id}
                 className="border border-green-200 rounded-lg p-4 hover:shadow-md transition-shadow bg-green-50"
@@ -368,14 +587,13 @@ export const SignatureListOptimized = ({
         </div>
       )}
 
-      {/* Inactive SHA Signatures */}
-      {inactiveSHASignatures.length > 0 && (
-        <div className="mb-8">
-          <h3 className="text-md font-medium text-gray-900 mb-4">
-            {signatureTypeLabels["representante_sha"]} - Inactivos
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {inactiveSHASignatures.map((signature: Signature) => (
+          {filteredInactiveSHASignatures.length > 0 && (
+            <div className="mb-8">
+              <h3 className="text-md font-medium text-gray-900 mb-4">
+                {signatureTypeLabels["representante_sha"]} - Inactivos
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredInactiveSHASignatures.map((signature: Signature) => (
               <div
                 key={signature.id}
                 className="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-shadow bg-gray-50"
@@ -413,7 +631,7 @@ export const SignatureListOptimized = ({
                       "es-ES",
                     )}
                   </p>
-                  <div className="flex space-x-2">
+                  <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
                       onClick={() =>
                         handleActivate(
@@ -421,15 +639,17 @@ export const SignatureListOptimized = ({
                           signature.nombre,
                         )
                       }
-                      className="flex-1 px-3 py-1 bg-green-600 text-white text-sm rounded hover:bg-green-700 transition-colors"
+                      className="h-8 px-2.5 inline-flex items-center justify-center gap-1.5 bg-green-600 text-white text-xs font-medium rounded-md hover:bg-green-700 transition-colors"
                     >
+                      <Check className="h-3.5 w-3.5" />
                       Activar
                     </button>
                     <button
                       onClick={() => handleDelete(signature.id.toString())}
                       disabled={loading}
-                      className="flex-1 px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="h-8 px-2.5 inline-flex items-center justify-center gap-1.5 bg-white border border-red-200 text-red-600 text-xs font-medium rounded-md hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
+                      <Trash2 className="h-3.5 w-3.5" />
                       {loading ? "Eliminando..." : "Eliminar"}
                     </button>
                   </div>
@@ -440,31 +660,13 @@ export const SignatureListOptimized = ({
         </div>
       )}
 
-      {/* Facilitators without signatures */}
-      {facilitatorsWithoutSignatures.length > 0 && (
-        <div className="mb-8">
-          <h3 className="text-md font-medium text-gray-900 mb-4">
-            Facilitadores sin Firma
-          </h3>
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {facilitatorsWithoutSignatures.map((facilitador: any) => (
-                <div
-                  key={facilitador.id}
-                  className="flex items-center space-x-3 p-2 bg-white rounded border border-amber-100"
-                >
-                  <div className="w-2 h-2 rounded-full bg-amber-400"></div>
-                  <span className="text-sm text-gray-700">
-                    {toTitleCase(facilitador.nombre_apellido || "")}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <p className="text-xs text-amber-700 mt-3">
-              Estos facilitadores aún no tienen firma registrada.
-            </p>
-          </div>
-        </div>
+          {filteredActiveSHASignatures.length === 0 &&
+            filteredInactiveSHASignatures.length === 0 && (
+              <p className="text-sm text-gray-500 text-center py-8">
+                No se encontró personal SHA con ese nombre.
+              </p>
+            )}
+        </>
       )}
 
       {confirmDialog}
