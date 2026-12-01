@@ -323,10 +323,17 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
       if (c.nro_osi != null) osisWithCertificates.add(c.nro_osi);
     }
 
-    // Sessions lookup: find max execution date per OSI
+    // Sessions lookup: track actual execution per session + max execution date per OSI
     const maxSesionFechaByOsi = new Map<number, string>();
     const sessionCountByOsi = new Map<number, number>();
+    const executedSessionCountByOsi = new Map<number, number>();
     for (const s of sesionRows) {
+      if (s.fecha_ejecutada) {
+        executedSessionCountByOsi.set(
+          s.id_osi,
+          (executedSessionCountByOsi.get(s.id_osi) || 0) + 1,
+        );
+      }
       const d = s.fecha_ejecutada ?? s.fecha;
       if (d) {
         const cur = maxSesionFechaByOsi.get(s.id_osi);
@@ -450,6 +457,17 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
       // it should NOT create a duplicate alert because the primary parent OSI
       // represents the service in the notification center.
       if (ajuste?.osi_referencia_id || (ajuste?.emitido_en_otra_osi && parentNumericOsi)) {
+        continue;
+      }
+
+      // Only alert on OSIs that were actually executed (matches indicadores-certificados.ts):
+      // all sessions have fecha_ejecutada, or id_estatus === 12 when no sessions, or manual fecha_ejecucion
+      const totalSes = sessionCountByOsi.get(osiId) || 0;
+      const execSes = executedSessionCountByOsi.get(osiId) || 0;
+      const isEjecutada =
+        totalSes > 0 ? execSes === totalSes : osi.id_estatus === 12;
+      const effectiveIsEjecutada = Boolean(ajuste?.fecha_ejecucion) || isEjecutada;
+      if (!effectiveIsEjecutada) {
         continue;
       }
 
