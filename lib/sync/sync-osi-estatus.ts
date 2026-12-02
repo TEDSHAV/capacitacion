@@ -321,6 +321,32 @@ export async function syncOsiEjecutadoToShell(
       if (historyError) {
         console.error("[sync-osi-estatus] Error inserting historial_cambios_estado:", historyError);
       }
+
+      // 3b. Sync ejecucion_osi.fecha_inicio_real / fecha_fin_real from sessions
+      // (preferring actual fecha_ejecutada, falling back to planned fecha).
+      const { data: allSessions } = await admin
+        .from("osi_sesion")
+        .select("fecha_ejecutada, fecha")
+        .eq("id_osi", osiId);
+
+      if (allSessions && allSessions.length > 0) {
+        const effectiveDates = allSessions
+          .map((s) => (s.fecha_ejecutada || s.fecha || "").split("T")[0])
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort();
+        if (effectiveDates.length > 0) {
+          const { error: osiDateErr } = await admin
+            .from("ejecucion_osi")
+            .update({
+              fecha_inicio_real: effectiveDates[0],
+              fecha_fin_real: effectiveDates[effectiveDates.length - 1],
+            })
+            .eq("id", osiId);
+          if (osiDateErr) {
+            console.error("[sync-osi-estatus] Error updating ejecucion_osi dates:", osiDateErr);
+          }
+        }
+      }
     }
 
     // 4. Recalculate OSI-level status from all sessions' ejecutado steps

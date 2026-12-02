@@ -72,19 +72,20 @@ export default function ExportIndicadoresModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [isOpen, onClose]);
 
-  // Keep 72h aggregates in sync if selectedMes changes
+  // Keep 72h aggregates scoped to the ending/current month (mesHasta) only
+  const targetMes72h = selectedMes <= mesHasta ? mesHasta : selectedMes;
+
   useEffect(() => {
     if (!isOpen) return;
-    if (selectedMes === initialMes && mesHasta === initialMes && initialAggregates72h) {
+    if (targetMes72h === initialMes && initialAggregates72h) {
       setAggregates72h(initialAggregates72h);
       setLoading72h(false);
       return;
     }
     let cancelled = false;
     async function load72h() {
-      if (!/^\d{4}-\d{2}$/.test(selectedMes) || !/^\d{4}-\d{2}$/.test(mesHasta)) return;
-      const [rangeFrom, rangeTo] = selectedMes <= mesHasta ? [selectedMes, mesHasta] : [mesHasta, selectedMes];
-      const [yStr, mStr] = rangeTo.split("-");
+      if (!/^\d{4}-\d{2}$/.test(targetMes72h)) return;
+      const [yStr, mStr] = targetMes72h.split("-");
       const y = parseInt(yStr, 10);
       const m = parseInt(mStr, 10);
       if (!Number.isFinite(y) || !Number.isFinite(m)) return;
@@ -92,8 +93,8 @@ export default function ExportIndicadoresModal({
       setLoading72h(true);
       try {
         const res = await getIndicadoresCertificados72h({
-          fechaFrom: `${rangeFrom}-01`,
-          fechaTo: `${rangeTo}-${String(lastDay).padStart(2, "0")}`,
+          fechaFrom: `${targetMes72h}-01`,
+          fechaTo: `${targetMes72h}-${String(lastDay).padStart(2, "0")}`,
           empresaId: activeFilters?.empresaId || undefined,
           facilitadorId: activeFilters?.facilitadorId || undefined,
           estadoId: activeFilters?.estadoId || undefined,
@@ -111,13 +112,18 @@ export default function ExportIndicadoresModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, selectedMes, mesHasta, initialMes, initialAggregates72h, activeFilters?.empresaId, activeFilters?.facilitadorId, activeFilters?.estadoId]);
+  }, [isOpen, targetMes72h, initialMes, initialAggregates72h, activeFilters?.empresaId, activeFilters?.facilitadorId, activeFilters?.estadoId]);
 
   // Month info
   const mesesRango = useMemo(
     () => monthsInRange(data.meses, selectedMes, mesHasta),
     [data, selectedMes, mesHasta]
   );
+
+  const mes72hLabel =
+    mesesRango.find((m) => m.mes === targetMes72h)?.label ||
+    data.meses.find((m) => m.mes === targetMes72h)?.label ||
+    targetMes72h;
 
   const selectedMesLabel =
     mesesRango.length === 0
@@ -391,7 +397,7 @@ export default function ExportIndicadoresModal({
             {aggregates72h && (
               <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between text-[11px]">
                 <span className="text-gray-500">
-                  Cumplimiento en 72h ({selectedMesLabel}):
+                  Cumplimiento en 72h ({mes72hLabel}):
                   <strong className="text-gray-800 ml-1">
                     {aggregates72h.dentro72} de {aggregates72h.totalEvaluadas} a tiempo
                   </strong>

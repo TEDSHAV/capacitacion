@@ -655,7 +655,7 @@ export default function IndicadorCalidadPdfDocument({
         {/* Section 3: CUMPLIMIENTO EN 72 HORAS */}
         <View style={styles.sectionTitleBox}>
           <Text style={styles.sectionTitle}>
-            Cumplimiento en 72 Horas — Emisión de Certificados ({selectedMesLabel.toUpperCase()})
+            Cumplimiento en 72 Horas — Emisión de Certificados ({(fullMonths[fullMonths.length - 1]?.label || selectedMesLabel).toUpperCase()})
           </Text>
         </View>
 
