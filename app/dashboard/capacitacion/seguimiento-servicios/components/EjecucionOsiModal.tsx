@@ -138,6 +138,17 @@ export default function EjecucionOsiModal({
     }
   }, [isOpen, isCurrentlyRescheduled, isCurrentlyNoEjecutado, stepRecord, isDetectedSha]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !submitting) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, submitting, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -218,16 +229,19 @@ export default function EjecucionOsiModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
     >
       <div
-        className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between p-5 border-b border-gray-100 bg-gradient-to-r from-gray-50 to-sky-50/40">
+        <div className="shrink-0 flex items-start justify-between p-5 border-b border-gray-100 bg-gradient-to-r from-gray-50 to-sky-50/40">
           <div>
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-base text-gray-900 tracking-tight">
@@ -266,7 +280,10 @@ export default function EjecucionOsiModal({
           </button>
         </div>
 
-        {/* Current State Banner */}
+        {/* Form wrapping scrollable body + sticky footer */}
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="overflow-y-auto flex-1 min-h-0">
+            {/* Current State Banner */}
         {isCurrentlyRescheduled ? (
           <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200/80 flex items-center justify-between gap-3 text-xs text-amber-900">
             <div className="flex items-center gap-2">
@@ -414,7 +431,7 @@ export default function EjecucionOsiModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="px-5 pb-5 space-y-4">
+        <div className="px-5 pb-5 space-y-4">
           {validationError && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-xs text-red-700">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -639,8 +656,11 @@ export default function EjecucionOsiModal({
             </div>
           )}
 
+          </div>
+          </div>
+
           {/* Footer Actions */}
-          <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+          <div className="shrink-0 flex items-center justify-between px-5 py-3.5 bg-white border-t border-gray-100">
             <div>
               {(isCurrentlyCompleted || isCurrentlyRescheduled || isCurrentlyNoEjecutado) && onRestoreToActive && (
                 <button
