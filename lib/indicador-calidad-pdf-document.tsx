@@ -181,7 +181,7 @@ const styles = StyleSheet.create({
     borderColor: "#0f172a",
   },
   td2Mes: {
-    width: "16%",
+    width: "14%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
     padding: 2,
@@ -189,7 +189,7 @@ const styles = StyleSheet.create({
     fontFamily: "Helvetica-Bold",
   },
   td2Pct: {
-    width: "21%",
+    width: "16.5%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
     padding: 2,
@@ -197,14 +197,13 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   td2Meta: {
-    width: "28%",
+    width: "20%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
     padding: 2,
-    fontSize: 6,
+    fontSize: 5.8,
     fontFamily: "Helvetica-Bold",
     textAlign: "center",
-    color: "#0369a1",
   },
   obsBox: {
     borderWidth: 1,
@@ -561,20 +560,23 @@ export default function IndicadorCalidadPdfDocument({
 
         <View style={styles.table}>
           <View style={styles.tableRow}>
-            <View style={[styles.thSub, { width: "16%" }]}>
+            <View style={[styles.thSub, { width: "14%" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "21%" }]}>
-              <Text>% EJECUTADOS EN SU MES</Text>
+            <View style={[styles.thSub, { width: "16.5%" }]}>
+              <Text>% EJEC. EN SU MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "21%" }]}>
-              <Text>% EJECUTADOS EN OTRO MES</Text>
+            <View style={[styles.thSub, { width: "16.5%" }]}>
+              <Text>% EJEC. OTRO MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "21%" }]}>
+            <View style={[styles.thSub, { width: "16.5%" }]}>
               <Text>% PENDIENTES</Text>
             </View>
-            <View style={[styles.thSub, { width: "21%" }]}>
-              <Text>% PART. CERTIFICADOS</Text>
+            <View style={[styles.thSub, { width: "16.5%" }]}>
+              <Text>% PART. CERTIF.</Text>
+            </View>
+            <View style={[styles.thSub, { width: "20%" }]}>
+              <Text>ESTADO VS META ({metaPorcentaje}%)</Text>
             </View>
           </View>
 
@@ -611,6 +613,15 @@ export default function IndicadorCalidadPdfDocument({
                   )
                 : 0;
 
+            const diffMeta = pctR - metaPorcentaje;
+            const cumpleMeta = baseCursos > 0 && pctR >= metaPorcentaje;
+            const estadoMetaText =
+              baseCursos === 0
+                ? "Sin datos"
+                : cumpleMeta
+                  ? `CUMPLE (${diffMeta >= 0 ? `+${diffMeta}%` : `${diffMeta}%`})`
+                  : `BAJO META (${diffMeta}%)`;
+
             return (
               <View
                 key={`p-${m.mes}`}
@@ -621,6 +632,21 @@ export default function IndicadorCalidadPdfDocument({
                 <Text style={styles.td2Pct}>{pctO}%</Text>
                 <Text style={styles.td2Pct}>{pctP}%</Text>
                 <Text style={styles.td2Pct}>{pctA}%</Text>
+                <Text
+                  style={[
+                    styles.td2Meta,
+                    {
+                      color:
+                        baseCursos === 0
+                          ? "#64748b"
+                          : cumpleMeta
+                            ? "#15803d"
+                            : "#b91c1c",
+                    },
+                  ]}
+                >
+                  {estadoMetaText}
+                </Text>
               </View>
             );
           })}

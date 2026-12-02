@@ -657,6 +657,11 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
           data={gestion}
           initialMes={mesActual ? mesActual.mes : selectedMes}
           initialAggregates72h={aggregates}
+          activeFilters={{
+            empresaId: filterState.empresaId || undefined,
+            facilitadorId: filterState.facilitadorId || undefined,
+            estadoId: filterState.estadoId || undefined,
+          }}
         />
       )}
     </div>

@@ -23,6 +23,16 @@ interface Props {
   data: GestionMensualResponse;
   initialMes: string;
   initialAggregates72h?: IndicadoresAggregates | null;
+  activeFilters?: {
+    empresaId?: string;
+    facilitadorId?: string;
+    estadoId?: string;
+  };
+}
+
+function clampMeta(value: number): number {
+  if (!Number.isFinite(value)) return 85;
+  return Math.min(100, Math.max(1, Math.round(value)));
 }
 
 export default function ExportIndicadoresModal({
@@ -31,6 +41,7 @@ export default function ExportIndicadoresModal({
   data,
   initialMes,
   initialAggregates72h,
+  activeFilters,
 }: Props) {
   const [selectedMes, setSelectedMes] = useState(initialMes || data.meses[0]?.mes || "");
   const [mesHasta, setMesHasta] = useState(initialMes || data.meses[0]?.mes || "");
@@ -38,6 +49,7 @@ export default function ExportIndicadoresModal({
   const [observaciones, setObservaciones] = useState("");
   const [isPdfLoading, setIsPdfLoading] = useState(false);
   const [isXlsxLoading, setIsXlsxLoading] = useState(false);
+  const [loading72h, setLoading72h] = useState(false);
   const [aggregates72h, setAggregates72h] = useState<IndicadoresAggregates | null>(
     initialAggregates72h ?? null
   );
@@ -50,10 +62,22 @@ export default function ExportIndicadoresModal({
     }
   }, [initialMes, isOpen]);
 
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, onClose]);
+
   // Keep 72h aggregates in sync if selectedMes changes
   useEffect(() => {
+    if (!isOpen) return;
     if (selectedMes === initialMes && mesHasta === initialMes && initialAggregates72h) {
       setAggregates72h(initialAggregates72h);
+      setLoading72h(false);
       return;
     }
     let cancelled = false;
@@ -65,23 +89,29 @@ export default function ExportIndicadoresModal({
       const m = parseInt(mStr, 10);
       if (!Number.isFinite(y) || !Number.isFinite(m)) return;
       const lastDay = new Date(y, m, 0).getDate();
+      setLoading72h(true);
       try {
         const res = await getIndicadoresCertificados72h({
           fechaFrom: `${rangeFrom}-01`,
           fechaTo: `${rangeTo}-${String(lastDay).padStart(2, "0")}`,
+          empresaId: activeFilters?.empresaId || undefined,
+          facilitadorId: activeFilters?.facilitadorId || undefined,
+          estadoId: activeFilters?.estadoId || undefined,
         });
         if (!cancelled && res.data?.aggregates) {
           setAggregates72h(res.data.aggregates);
         }
       } catch (err) {
         console.error("Error fetching 72h for export:", err);
+      } finally {
+        if (!cancelled) setLoading72h(false);
       }
     }
     load72h();
     return () => {
       cancelled = true;
     };
-  }, [selectedMes, mesHasta, initialMes, initialAggregates72h]);
+  }, [isOpen, selectedMes, mesHasta, initialMes, initialAggregates72h, activeFilters?.empresaId, activeFilters?.facilitadorId, activeFilters?.estadoId]);
 
   // Month info
   const mesesRango = useMemo(
@@ -315,26 +345,47 @@ export default function ExportIndicadoresModal({
                 min="1"
                 max="100"
                 value={metaPorcentaje}
-                onChange={(e) => setMetaPorcentaje(Number(e.target.value) || 85)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === "") return;
+                  setMetaPorcentaje(clampMeta(Number(raw)));
+                }}
                 className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
               />
+              <p className="text-[11px] text-gray-400 mt-1">
+                Rango 1–100%. Define el umbral de cumplimiento y la brecha en el PDF/Excel.
+              </p>
             </div>
           </div>
 
           {/* Quick Preview Card */}
           <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-gray-500 font-medium">Planificación y Ejecución:</div>
                 <div className="font-bold text-gray-900 mt-0.5 text-sm">
                   {selectedMesLabel} · {mesData.osisPlanificadas} Programadas · {mesData.osisEjecutadasEnSuMes} Ejecutadas en su mes · {mesData.osisEjecutadasOtroMes} en otro mes · {mesData.osisPendientes} Pendientes
                 </div>
               </div>
-              <div className="text-right">
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-sky-100 text-sky-800">
-                  Meta: {metaPorcentaje}%
-                </span>
-              </div>
+              {(() => {
+                const base = mesData.osisPlanificadas > 0 ? mesData.osisPlanificadas : mesData.osisRecibidas;
+                const pct = base > 0 ? Math.round((mesData.osisEjecutadasEnSuMes / base) * 100) : 0;
+                const meetsGoal = pct >= metaPorcentaje;
+                const diff = pct - metaPorcentaje;
+                return (
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${
+                        meetsGoal
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-rose-100 text-rose-800"
+                      }`}
+                    >
+                      {pct}% vs Meta {metaPorcentaje}% ({diff >= 0 ? `+${diff}%` : `${diff}%`})
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {aggregates72h && (
@@ -406,7 +457,7 @@ export default function ExportIndicadoresModal({
           <div className="flex items-center gap-2.5">
             <button
               onClick={handleDownloadXlsx}
-              disabled={isXlsxLoading}
+              disabled={isXlsxLoading || loading72h}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors shadow-sm text-xs disabled:opacity-50"
             >
               {isXlsxLoading ? (
@@ -419,7 +470,7 @@ export default function ExportIndicadoresModal({
 
             <button
               onClick={handleDownloadPdf}
-              disabled={isPdfLoading}
+              disabled={isPdfLoading || loading72h}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-700 transition-colors shadow-sm text-xs disabled:opacity-50"
             >
               {isPdfLoading ? (

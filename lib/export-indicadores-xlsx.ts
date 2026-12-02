@@ -113,14 +113,14 @@ export function exportIndicadoresToExcel({
 
   sheet1Data.push([]);
   sheet1Data.push(["PLANIFICACIÓN Y EJECUCIÓN DE CURSOS (PORCENTAJES VS META)"]);
-  sheet1Data.push(["MES", "% EJECUTADOS EN SU MES", "% EJECUTADOS EN OTRO MES", "% PENDIENTES", "% PARTICIPANTES CERTIFICADOS", "META"]);
+  sheet1Data.push(["MES", "% EJECUTADOS EN SU MES", "% EJECUTADOS EN OTRO MES", "% PENDIENTES", "% PARTICIPANTES CERTIFICADOS", "META", "ESTADO VS META"]);
 
   trackedIndices.forEach((idx) => {
     const nombre = MESES_NOMBRES[idx];
     const mesKey = `${data.year}-${String(idx + 1).padStart(2, "0")}`;
     const m = data.meses.find((item) => item.mes === mesKey);
     if (!m) {
-      sheet1Data.push([nombre, "0%", "0%", "0%", "0%", `${metaPorcentaje}%`]);
+      sheet1Data.push([nombre, "0%", "0%", "0%", "0%", `${metaPorcentaje}%`, "Sin datos"]);
       return;
     }
 
@@ -151,7 +151,15 @@ export function exportIndicadoresToExcel({
         ? Math.round((m.participantesLista / m.participantesPlanificados) * 100)
         : 0;
 
-    sheet1Data.push([nombre, `${pctR}%`, `${pctO}%`, `${pctP}%`, `${pctA}%`, `${metaPorcentaje}%`]);
+    const diffMeta = pctR - metaPorcentaje;
+    const estadoMeta =
+      baseCursos === 0
+        ? "Sin datos"
+        : pctR >= metaPorcentaje
+          ? `CUMPLE (+${diffMeta}%)`
+          : `BAJO META (${diffMeta}%)`;
+
+    sheet1Data.push([nombre, `${pctR}%`, `${pctO}%`, `${pctP}%`, `${pctA}%`, `${metaPorcentaje}%`, estadoMeta]);
   });
 
   sheet1Data.push([]);
