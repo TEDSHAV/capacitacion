@@ -366,77 +366,92 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
           </div>
         </div>
 
-        {/* Card 3: Demora en Emisión (Servicios Fuera de Plazo + Pendientes de Emisión tras Ejecución) */}
-        <div
-          onClick={() => {
-            if (filterEstado === "fuera" || filterEstado === "pendiente") {
-              setFilterEstado("all");
-            } else {
-              setFilterEstado(aggregates.fuera72 > 0 ? "fuera" : "pendiente");
-            }
-          }}
-          className={`cursor-pointer bg-white hover:bg-gray-50/80 rounded-xl border p-5 flex flex-col justify-between shadow-sm transition-all ${
-            filterEstado === "fuera" || filterEstado === "pendiente"
-              ? "ring-2 ring-red-500 border-red-300"
-              : "border-gray-200"
-          }`}
-          title="Servicios con capacitación impartida pero con demora o pendientes de emisión de certificados"
-        >
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Demora en Emisión
-              </p>
-              <h3
-                className={`text-3xl font-extrabold mt-1 tracking-tight ${
-                  aggregates.fuera72 + aggregates.pendientes > 0
-                    ? "text-red-600"
-                    : "text-emerald-600"
-                }`}
-              >
-                {aggregates.fuera72 + aggregates.pendientes}
-              </h3>
-            </div>
+        {/* Card 3: Demora en Emisión (Servicios Fuera de Plazo + Pendientes Vencidos > 3 días hábiles) */}
+        {(() => {
+          const overduePendientes = aggregates.enRiesgoPendientes ?? 0;
+          const pendingOnTime = Math.max(0, aggregates.pendientes - overduePendientes);
+          const totalDelayed = aggregates.fuera72 + overduePendientes;
+          return (
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                aggregates.fuera72 > 0
-                  ? "bg-red-50 text-red-600"
-                  : aggregates.pendientes > 0
-                    ? "bg-amber-50 text-amber-600"
-                    : "bg-emerald-50 text-emerald-600"
+              onClick={() => {
+                if (filterEstado === "fuera" || filterEstado === "pendiente") {
+                  setFilterEstado("all");
+                } else if (aggregates.fuera72 > 0) {
+                  setFilterEstado("fuera");
+                } else if (aggregates.pendientes > 0) {
+                  setFilterEstado("pendiente");
+                }
+              }}
+              className={`cursor-pointer bg-white hover:bg-gray-50/80 rounded-xl border p-5 flex flex-col justify-between shadow-sm transition-all ${
+                filterEstado === "fuera" || filterEstado === "pendiente"
+                  ? "ring-2 ring-red-500 border-red-300"
+                  : "border-gray-200"
               }`}
+              title="Servicios con capacitación impartida que superaron el plazo de 72h hábiles para emitir certificados"
             >
-              {aggregates.fuera72 > 0 ? (
-                <AlertTriangle className="w-5 h-5" />
-              ) : aggregates.pendientes > 0 ? (
-                <Hourglass className="w-5 h-5" />
-              ) : (
-                <ShieldCheck className="w-5 h-5" />
-              )}
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                    Demora en Emisión
+                  </p>
+                  <h3
+                    className={`text-3xl font-extrabold mt-1 tracking-tight ${
+                      totalDelayed > 0 ? "text-red-600" : "text-emerald-600"
+                    }`}
+                  >
+                    {totalDelayed}
+                  </h3>
+                </div>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    aggregates.fuera72 > 0
+                      ? "bg-red-50 text-red-600"
+                      : overduePendientes > 0
+                        ? "bg-amber-50 text-amber-600"
+                        : "bg-emerald-50 text-emerald-600"
+                  }`}
+                >
+                  {aggregates.fuera72 > 0 ? (
+                    <AlertTriangle className="w-5 h-5" />
+                  ) : overduePendientes > 0 ? (
+                    <Hourglass className="w-5 h-5" />
+                  ) : (
+                    <ShieldCheck className="w-5 h-5" />
+                  )}
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-semibold text-red-600 bg-red-50 px-2 py-0.5 rounded">
+                  {aggregates.fuera72} fuera de plazo
+                </span>
+                <span className="font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
+                  {overduePendientes} vencidos sin emitir
+                </span>
+                {pendingOnTime > 0 && (
+                  <span
+                    className="font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded"
+                    title="Servicios ejecutados recientemente que aún están dentro del plazo de 3 días hábiles"
+                  >
+                    {pendingOnTime} en plazo
+                  </span>
+                )}
+                {(aggregates.demoraFacilitadorCount ?? 0) > 0 && (
+                  <span
+                    className="font-semibold text-amber-800 bg-amber-100/80 border border-amber-300/80 px-2 py-0.5 rounded text-[11px]"
+                    title="Retrasos originados por entrega tardía o pendiente de soportes por parte del facilitador"
+                  >
+                    {aggregates.demoraFacilitadorCount} por demora facilitador
+                  </span>
+                )}
+                {aggregates.totalOsis > (aggregates.totalServicios ?? aggregates.totalOsis) && (
+                  <span className="text-[11px] text-gray-400 font-medium">
+                    (Por servicios)
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="font-semibold text-red-600 bg-red-50 px-2 py-0.5 rounded">
-              {aggregates.fuera72} fuera de plazo
-            </span>
-            <span className="font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
-              {aggregates.pendientes} pendientes
-            </span>
-            {(aggregates.demoraFacilitadorCount ?? 0) > 0 && (
-              <span
-                className="font-semibold text-amber-800 bg-amber-100/80 border border-amber-300/80 px-2 py-0.5 rounded text-[11px]"
-                title="Retrasos originados por entrega tardía o pendiente de soportes por parte del facilitador"
-              >
-                {aggregates.demoraFacilitadorCount} por demora facilitador
-              </span>
-            )}
-            {aggregates.totalOsis > (aggregates.totalServicios ?? aggregates.totalOsis) && (
-              <span className="text-[11px] text-gray-400 font-medium">
-                (Por servicios)
-              </span>
-            )}
-          </div>
-        </div>
+          );
+        })()}
 
         {/* Card 4: Pendiente por Ejecución (Servicio No Impartido) */}
         <div
@@ -591,7 +606,7 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
             }`}
           >
             <Hourglass className="w-3.5 h-3.5" />
-            Demora en emisión ({aggregates.pendientes})
+            Pendientes de emisión ({aggregates.pendientes})
           </button>
           {(aggregates.demoraFacilitadorCount ?? 0) > 0 && (
             <button
@@ -909,7 +924,7 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                             ? "bg-sky-50/50"
                             : isBreach
                               ? "bg-red-50/30"
-                              : isPendingIssuance
+                              : isPendingIssuance && (r.brechaDias ?? 0) > 0
                                 ? "bg-amber-50/20"
                                 : isPendingExecution
                                   ? "bg-violet-50/20"
@@ -1211,10 +1226,17 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                           )}
                           {r.estado === "pendiente" && (
                             <div className="flex flex-col items-start gap-0.5">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200">
-                                <Hourglass className="w-3 h-3 text-amber-600" />
-                                Demora en emisión ({r.brechaDias != null && r.brechaDias > 0 ? `+${r.brechaDias}d retraso` : "En plazo"})
-                              </span>
+                              {(r.brechaDias ?? 0) > 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200">
+                                  <Hourglass className="w-3 h-3 text-amber-600" />
+                                  Demora en emisión (+{r.brechaDias}d retraso)
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-semibold border border-sky-200">
+                                  <Clock className="w-3 h-3 text-sky-600" />
+                                  Pendiente (En plazo)
+                                </span>
+                              )}
                               {r.atribucionDemora === "demora_facilitador" ? (
                                 <span
                                   className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/90"

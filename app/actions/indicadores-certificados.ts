@@ -1173,7 +1173,11 @@ export async function getIndicadoresCertificados72h(
       rows = rows.filter((r) => facilitadorIdByOsi.get(r.osiId) === fid);
     }
     if (filters.soloIncumplimientos) {
-      rows = rows.filter((r) => r.estado === "fuera" || r.estado === "pendiente");
+      rows = rows.filter(
+        (r) =>
+          r.estado === "fuera" ||
+          (r.estado === "pendiente" && (r.brechaDias ?? 0) > 0),
+      );
     }
 
     // 5. Aggregates
