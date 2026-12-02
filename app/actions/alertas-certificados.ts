@@ -60,6 +60,8 @@ function getCaracasTodayStr(): string {
 
 const PLAZO_BUSINESS_DAYS = 3;
 const IN_CHUNK_SIZE = 100;
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 50;
 
 function formatChunkError(err: unknown): string {
   if (!err) return "Unknown error";
@@ -83,6 +85,37 @@ function formatChunkError(err: unknown): string {
   return String(err);
 }
 
+async function fetchWithRetry<T>(
+  label: string,
+  chunkIndex: number,
+  totalChunks: number,
+  chunkLength: number,
+  fetcher: () => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> {
+  try {
+    let res = await fetcher();
+    if (res.error) {
+      // Fast retry once after brief delay for transient network/socket glitches
+      await new Promise((r) => setTimeout(r, 200));
+      res = await fetcher();
+    }
+    if (res.error) {
+      console.error(
+        `[alertas-certificados] chunk error on '${label}' (chunk ${chunkIndex + 1}/${totalChunks}, ${chunkLength} items):`,
+        formatChunkError(res.error),
+      );
+      return [];
+    }
+    return res.data || [];
+  } catch (err) {
+    console.error(
+      `[alertas-certificados] chunk exception on '${label}' (chunk ${chunkIndex + 1}/${totalChunks}):`,
+      formatChunkError(err),
+    );
+    return [];
+  }
+}
+
 async function chunkedIn<T>(
   label: string,
   ids: number[],
@@ -94,29 +127,48 @@ async function chunkedIn<T>(
     chunks.push(ids.slice(i, i + IN_CHUNK_SIZE));
   }
   const results = await Promise.all(
+    chunks.map((chunk, index) =>
+      fetchWithRetry(label, index, chunks.length, chunk.length, () => fetcher(chunk)),
+    ),
+  );
+  return results.flat();
+}
+
+/**
+ * Like chunkedIn, but pages through all rows per chunk using .range(from, to)
+ * so tables with >1000 rows per chunk (e.g. certificados) aren't silently truncated.
+ * Callers must apply a deterministic .order() in `fetcher`.
+ */
+async function chunkedInPaged<T>(
+  label: string,
+  ids: number[],
+  fetcher: (
+    chunk: number[],
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> {
+  if (ids.length === 0) return [];
+  const chunks: number[][] = [];
+  for (let i = 0; i < ids.length; i += IN_CHUNK_SIZE) {
+    chunks.push(ids.slice(i, i + IN_CHUNK_SIZE));
+  }
+  const results = await Promise.all(
     chunks.map(async (chunk, index) => {
-      try {
-        let res = await fetcher(chunk);
-        if (res.error) {
-          // Fast retry once after brief delay for transient network/socket glitches
-          await new Promise((r) => setTimeout(r, 200));
-          res = await fetcher(chunk);
-        }
-        if (res.error) {
-          console.error(
-            `[alertas-certificados] chunk error on '${label}' (chunk ${index + 1}/${chunks.length}, ${chunk.length} items):`,
-            formatChunkError(res.error),
-          );
-          return [];
-        }
-        return res.data || [];
-      } catch (err) {
-        console.error(
-          `[alertas-certificados] chunk exception on '${label}' (chunk ${index + 1}/${chunks.length}):`,
-          formatChunkError(err),
+      const all: T[] = [];
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const from = page * PAGE_SIZE;
+        const rows = await fetchWithRetry(
+          `${label}#p${page}`,
+          index,
+          chunks.length,
+          chunk.length,
+          () => fetcher(chunk, from, from + PAGE_SIZE - 1),
         );
-        return [];
+        all.push(...rows);
+        if (rows.length < PAGE_SIZE) break;
       }
+      return all;
     }),
   );
   return results.flat();
@@ -263,31 +315,40 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
     // 3. Parallel fetch: sessions, certificates, facilitator uploads, assignments, and process steps
     const [sesionRows, certRows, uploadRows, assignmentRows, stepRows] = await Promise.all([
       // Sessions
-      chunkedIn<{ id_osi: number; nro_sesion: number; fecha: string | null; fecha_ejecutada: string | null }>(
+      chunkedInPaged<{ id_osi: number; nro_sesion: number; fecha: string | null; fecha_ejecutada: string | null }>(
         "osi_sesion",
         osiIds,
-        (chunk) =>
+        (chunk, from, to) =>
           supabase
             .from("osi_sesion")
             .select("id_osi, nro_sesion, fecha, fecha_ejecutada")
-            .in("id_osi", chunk),
+            .in("id_osi", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
       ),
-      // Existing Certificates
-      chunkedIn<{ nro_osi: number | null }>(
+      // Existing Certificates (one row per participant, so must paginate past Supabase's 1000-row cap)
+      chunkedInPaged<{ nro_osi: number | null }>(
         "certificados",
         numericOsis,
-        (chunk) =>
-          supabase.from("certificados").select("nro_osi").in("nro_osi", chunk),
+        (chunk, from, to) =>
+          supabase
+            .from("certificados")
+            .select("nro_osi")
+            .in("nro_osi", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
       ),
       // Uploaded attachments by facilitator (ejecucion_osi_asistencia)
-      chunkedIn<{ osi_id: number; category: string; file_name: string }>(
+      chunkedInPaged<{ osi_id: number; category: string; file_name: string }>(
         "ejecucion_osi_asistencia",
         osiIds,
-        (chunk) =>
+        (chunk, from, to) =>
           supabase
             .from("ejecucion_osi_asistencia")
             .select("osi_id, category, file_name")
-            .in("osi_id", chunk),
+            .in("osi_id", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
       ),
       // Facilitator assignments and attachment_received toggle
       chunkedIn<{
@@ -305,15 +366,17 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
             .in("osi_id", chunk),
       ),
       // Proceso steps (lista_asistencia, calificacion, elaboracion_certificados)
-      chunkedIn<{ osi_id: number; step_key: string; completed: boolean }>(
+      chunkedInPaged<{ osi_id: number; step_key: string; completed: boolean }>(
         "capacitacion_proceso_steps",
         osiIds,
-        (chunk) =>
+        (chunk, from, to) =>
           supabase
             .from("capacitacion_proceso_steps")
             .select("osi_id, step_key, completed")
             .in("osi_id", chunk)
-            .in("step_key", ["lista_asistencia", "calificacion", "elaboracion_certificados"]),
+            .in("step_key", ["lista_asistencia", "calificacion", "elaboracion_certificados"])
+            .order("id", { ascending: true })
+            .range(from, to),
       ),
     ]);
 
