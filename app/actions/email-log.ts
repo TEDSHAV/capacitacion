@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient } from "@/utils/supabase/server";
 import type { EmailLogEntry, EmailLogStatus } from "@/types/email";
 
 /**
@@ -45,9 +45,33 @@ async function enrichLogsWithNroOsi(
     }
   }
 
+  const senderIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.sent_by)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  );
+  const senderMap = new Map<string, string>();
+  if (senderIds.length > 0) {
+    const admin = await createAdminClient();
+    const { data: userRows } = await admin
+      .from("usuarios")
+      .select("id_auth, nombre_apellido")
+      .in("id_auth", senderIds);
+    if (userRows) {
+      for (const u of userRows) {
+        if (u.id_auth && u.nombre_apellido) {
+          senderMap.set(u.id_auth, u.nombre_apellido);
+        }
+      }
+    }
+  }
+
   return rows.map((r) => ({
     ...r,
     nro_osi: r.osi_id != null ? (nroOsiMap.get(r.osi_id) ?? null) : null,
+    sent_by_name: r.sent_by ? (senderMap.get(r.sent_by) ?? null) : null,
   })) as EmailLogEntry[];
 }
 
@@ -84,7 +108,13 @@ export async function getEmailLogs(filters?: {
   limit?: number;
 }): Promise<EmailLogEntry[]> {
   const supabase = await createClient();
-  let query = supabase
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+
+  const admin = await createAdminClient();
+  let query = admin
     .from("capacitacion_email_log")
     .select(
       "id, osi_id, facilitador_id, assignment_id, template_id, to_email, subject, body_sent, status, error_message, attachments, sent_by, sent_at, facilitadores(nombre_apellido)",
@@ -110,5 +140,5 @@ export async function getEmailLogs(filters?: {
     return [];
   }
 
-  return enrichLogsWithNroOsi(supabase, data || []);
+  return enrichLogsWithNroOsi(admin, data || []);
 }

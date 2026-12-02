@@ -338,7 +338,7 @@ const DASHBOARD_NAV: NavItem[] = [
 
 /**
  * Dashboard: Negocios Restricted Navigation (analistas and coordinadores)
- * ONLY links to /dashboard/capacitacion/gestion-de-facilitadores
+ * Links to /dashboard/capacitacion/gestion-de-facilitadores and /dashboard/capacitacion/registro-correos
  */
 export const DASHBOARD_NEGOCIOS_NAV: NavItem[] = [
   {
@@ -346,6 +346,13 @@ export const DASHBOARD_NEGOCIOS_NAV: NavItem[] = [
     label: "Gestión de Facilitadores",
     href: "/dashboard/capacitacion/gestion-de-facilitadores",
     icon: Users,
+    offlineAvailable: true,
+  },
+  {
+    id: "email-history",
+    label: "Historial de Asignación de Facilitadores",
+    href: "/dashboard/capacitacion/registro-correos",
+    icon: MailCheck,
     offlineAvailable: true,
   },
 ];

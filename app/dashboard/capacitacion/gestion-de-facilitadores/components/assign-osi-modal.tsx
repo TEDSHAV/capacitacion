@@ -3,7 +3,8 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { WysiwygEditor } from "@/components/ui/WysiwygEditor";
+import { htmlToPlainText, isHtmlContent, plainTextToHtml } from "@/lib/email/html-utils";
 import {
   X,
   Loader2,
@@ -22,8 +23,11 @@ import {
   Check,
   MessageCircle,
   Laptop,
+  Building2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
-import { getSessionCount } from "@/lib/osi-utils";
+import { getSessionCount, getExecutionDatePassedReason } from "@/lib/osi-utils";
 import { toTitleCase } from "@/utils/string-utils";
 import {
   getAssignmentsByFacilitador,
@@ -35,7 +39,7 @@ import {
   type OsiSessionDetail,
 } from "@/app/actions/osi-facilitador-assignments";
 
-import { getOSIEmailContext } from "@/app/actions/osi-email-context";
+import { getOSIEmailContext, getOsiClientContact } from "@/app/actions/osi-email-context";
 import {
   getEmailTemplates,
   getDefaultEmailTemplate,
@@ -43,6 +47,7 @@ import {
 } from "@/app/actions/email-templates";
 import {
   sendAssignmentEmail,
+  sendClientConfirmationEmail,
   isEmailServerConfigured,
 } from "@/app/actions/email-send";
 import { getEmailLogs } from "@/app/actions/email-log";
@@ -56,6 +61,7 @@ import type {
   EmailContext,
   EmailLogEntry,
   EmailTemplateListItem,
+  EmailTemplate,
 } from "@/types/email";
 import {
   Select,
@@ -131,6 +137,13 @@ export default function AssignOSIModal({
   const [linkExpiryDays, setLinkExpiryDays] = useState<string>("0");
   const [emailLogs, setEmailLogs] = useState<EmailLogEntry[]>([]);
 
+  // Client confirmation email state
+  const [clientContactName, setClientContactName] = useState("");
+  const [clientEmail, setClientEmail] = useState("");
+  const [notifyClient, setNotifyClient] = useState(true);
+  const [clientTemplate, setClientTemplate] = useState<EmailTemplate | null>(null);
+  const [showClientPreview, setShowClientPreview] = useState(false);
+
   // Track whether the user has manually edited the email fields
   const [userEditedSubject, setUserEditedSubject] = useState(false);
   const [userEditedBody, setUserEditedBody] = useState(false);
@@ -140,7 +153,7 @@ export default function AssignOSIModal({
   const handleCopyBody = async () => {
     if (!emailBody) return;
     try {
-      await navigator.clipboard.writeText(emailBody);
+      await navigator.clipboard.writeText(htmlToPlainText(emailBody));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
@@ -167,14 +180,15 @@ export default function AssignOSIModal({
       }
     }
 
-    navigator.clipboard.writeText(emailBody).catch(() => {});
+    const plainBody = htmlToPlainText(emailBody);
+    navigator.clipboard.writeText(plainBody).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
 
     if (mode === "app") {
       const appUrl = phoneParam
-        ? `whatsapp://send?phone=${phoneParam}&text=${encodeURIComponent(emailBody)}`
-        : `whatsapp://send?text=${encodeURIComponent(emailBody)}`;
+        ? `whatsapp://send?phone=${phoneParam}&text=${encodeURIComponent(plainBody)}`
+        : `whatsapp://send?text=${encodeURIComponent(plainBody)}`;
       const a = document.createElement("a");
       a.href = appUrl;
       a.target = "_top";
@@ -186,8 +200,8 @@ export default function AssignOSIModal({
 
     // Direct WhatsApp Web URL (bypasses wa.me intermediary landing page)
     const webUrl = phoneParam
-      ? `https://web.whatsapp.com/send?phone=${phoneParam}&text=${encodeURIComponent(emailBody)}`
-      : `https://web.whatsapp.com/send?text=${encodeURIComponent(emailBody)}`;
+      ? `https://web.whatsapp.com/send?phone=${phoneParam}&text=${encodeURIComponent(plainBody)}`
+      : `https://web.whatsapp.com/send?text=${encodeURIComponent(plainBody)}`;
 
     // Use named target "whatsapp_web" without noopener so the browser can reuse
     // and focus the existing WhatsApp Web tab rather than creating multiple conflicting tabs.
@@ -233,14 +247,24 @@ export default function AssignOSIModal({
         setAssignments(assignRes.data || []);
       }
       setAllOsis(osis || []);
-      setTemplates(templatesData || []);
+      const facTemplates = (templatesData || []).filter(
+        (t) => !t.event_type || t.event_type === "asignacion_facilitador",
+      );
+      setTemplates(facTemplates);
       setEmailConfigured(configured);
       setEmailLogs(logs || []);
 
+      const clientTplRes = await getDefaultEmailTemplate(
+        "confirmacion_facilitador_cliente",
+      );
+      if (clientTplRes?.data) {
+        setClientTemplate(clientTplRes.data);
+      }
+
       // Pick the default template automatically.
-      if (templatesData && templatesData.length > 0) {
+      if (facTemplates.length > 0) {
         const def =
-          templatesData.find((t) => t.is_default) || templatesData[0];
+          facTemplates.find((t) => t.is_default) || facTemplates[0];
         setSelectedTemplateId(def.id.toString());
         // Load the default template's subject/body once.
         const defaultTpl = await getDefaultEmailTemplate(
@@ -274,21 +298,30 @@ export default function AssignOSIModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [facilitadorId]);
 
-  // When the selected OSI changes, fetch its existing assignments and session info.
+  // When the selected OSI changes, fetch its existing assignments, session info, and client contact.
   useEffect(() => {
     if (!selectedOsiId) {
       setSelectedOsiAssignments([]);
       setSelectedOsiSessionInfo({ totalCount: 1, sessions: [] });
+      setClientContactName("");
+      setClientEmail("");
+      setNotifyClient(false);
       return;
     }
     let cancelled = false;
     Promise.all([
       getAssignmentByOSI(selectedOsiId),
       getOsiSessionInfo(selectedOsiId),
-    ]).then(([assignRes, info]) => {
+      getOsiClientContact(selectedOsiId),
+    ]).then(([assignRes, info, contactRes]) => {
       if (cancelled) return;
       setSelectedOsiAssignments(assignRes.data || []);
       setSelectedOsiSessionInfo(info);
+      if (contactRes?.data) {
+        setClientContactName(contactRes.data.personaContacto || "");
+        setClientEmail(contactRes.data.contactoEmail || "");
+        setNotifyClient(Boolean(contactRes.data.contactoEmail?.trim()));
+      }
     });
     return () => {
       cancelled = true;
@@ -467,12 +500,26 @@ export default function AssignOSIModal({
     () =>
       Boolean(
         selectedOsiId &&
-          emailTo.trim() &&
-          emailSubject.trim() &&
-          emailBody.trim(),
+          ((emailTo.trim() && emailSubject.trim() && emailBody.trim()) ||
+            (notifyClient && clientEmail.trim())),
       ),
-    [selectedOsiId, emailTo, emailSubject, emailBody],
+    [selectedOsiId, emailTo, emailSubject, emailBody, notifyClient, clientEmail],
   );
+
+  const clientPreview = useMemo(() => {
+    if (!showClientPreview || !clientTemplate) return null;
+    if (!emailContext) {
+      return {
+        subject: clientTemplate.subject,
+        body: clientTemplate.body,
+      };
+    }
+    return renderTemplateBoth(
+      clientTemplate.subject,
+      clientTemplate.body,
+      emailContextToMap(emailContext),
+    );
+  }, [showClientPreview, clientTemplate, emailContext]);
 
   const otherAssignments = selectedOsiAssignments.filter((a) => a.facilitador_id !== facilitadorId);
   const globalOther = otherAssignments.find((a) => a.nro_sesion === null);
@@ -485,7 +532,26 @@ export default function AssignOSIModal({
     otherAssignments.some((a) => a.nro_sesion === selectedSessionNum || a.nro_sesion === null)
   );
 
-  const isAssignmentBlocked = Boolean(globalOther || isAssigningAllWithCollisions || isSelectedSessionTakenByOther);
+  const selectedOsiObj = useMemo(
+    () => allOsis.find((o) => o.id_osi === selectedOsiId) ?? null,
+    [allOsis, selectedOsiId],
+  );
+
+  const executionDatePassedReason = useMemo(() => {
+    if (!selectedOsiId) return null;
+    return getExecutionDatePassedReason(
+      selectedOsiSessionInfo.sessions,
+      selectedSessionNum,
+      selectedOsiObj?.fecha_inicio_real ?? null,
+    );
+  }, [selectedOsiId, selectedOsiSessionInfo.sessions, selectedSessionNum, selectedOsiObj]);
+
+  const isAssignmentBlocked = Boolean(
+    globalOther ||
+      isAssigningAllWithCollisions ||
+      isSelectedSessionTakenByOther ||
+      executionDatePassedReason,
+  );
 
   const handleAssign = async (sendEmail: boolean) => {
     if (!selectedOsiId) {
@@ -524,17 +590,21 @@ export default function AssignOSIModal({
     const assignmentId = result.data?.id ?? null;
     let assignMsg = "OSI asignada exitosamente";
 
-    // Send email if requested.
+    // Send emails if requested.
     if (sendEmail) {
-      if (!emailTo.trim()) {
-        setEmailResult(
-          "No se envió el correo: el facilitador no tiene email registrado.",
-        );
-        assignMsg += " (sin correo: falta email)";
+      const shouldSendFac = Boolean(emailTo.trim());
+      const shouldSendClient = Boolean(notifyClient && clientEmail.trim());
+
+      if (!shouldSendFac && !shouldSendClient) {
+        setEmailResult("No se envió ningún correo: faltan destinatarios.");
+        setSuccess(assignMsg + " (sin correo: falta email)");
       } else {
         setSending(true);
+        const resultParts: string[] = [];
         try {
-          const sendRes = await sendAssignmentEmail({
+          const [facRes, clientRes] = await Promise.all([
+            shouldSendFac
+              ? sendAssignmentEmail({
             osiId: selectedOsiId,
             facilitadorId,
             assignmentId,
@@ -545,22 +615,58 @@ export default function AssignOSIModal({
               ? parseInt(selectedTemplateId)
               : null,
             attachments: attachments.length > 0 ? attachments : undefined,
-            linkExpiryDays: parseInt(linkExpiryDays),
-          });
-          if (sendRes.status === "sent") {
-            setEmailResult("Correo enviado exitosamente");
-            assignMsg += " y correo enviado";
-          } else if (sendRes.status === "not_configured") {
-            setEmailResult(
-              "Servidor de correo no configurado — el correo no se envió. Contacte al administrador.",
-            );
-            assignMsg += " (correo omitido: no configurado)";
-          } else {
-            setEmailResult(
-              `Error al enviar correo: ${sendRes.error || "error desconocido"}. La asignación se completó correctamente.`,
-            );
-            assignMsg += " (correo falló)";
+                  linkExpiryDays: parseInt(linkExpiryDays),
+                })
+              : Promise.resolve(null),
+            shouldSendClient
+              ? sendClientConfirmationEmail({
+                  osiId: selectedOsiId,
+                  facilitadorId,
+                  clientEmail: clientEmail.trim(),
+                  assignmentId,
+                  templateId:
+                    clientTemplate && clientTemplate.id > 0
+                      ? clientTemplate.id
+                      : null,
+                  nroSesion,
+                })
+              : Promise.resolve(null),
+          ]);
+
+          if (facRes) {
+            if (facRes.status === "sent") {
+              resultParts.push("Correo al facilitador enviado exitosamente");
+              assignMsg += " y correo enviado";
+            } else if (facRes.status === "not_configured") {
+              resultParts.push(
+                "Servidor de correo no configurado — correo al facilitador omitido",
+              );
+              assignMsg += " (correo omitido: no configurado)";
+            } else {
+              resultParts.push(
+                `Error en correo al facilitador: ${facRes.error || "error desconocido"}`,
+              );
+              assignMsg += " (correo falló)";
+            }
+          } else if (!emailTo.trim()) {
+            resultParts.push("Facilitador sin email registrado");
           }
+
+          if (clientRes) {
+            if (clientRes.status === "sent") {
+              resultParts.push("Confirmación al cliente enviada exitosamente");
+            } else if (clientRes.status === "not_configured") {
+              resultParts.push(
+                "Confirmación al cliente omitida (SMTP no configurado)",
+              );
+            } else {
+              resultParts.push(
+                `Error en confirmación al cliente: ${clientRes.error || "error desconocido"}`,
+              );
+            }
+          }
+
+          setEmailResult(resultParts.join(" · "));
         } catch (err) {
           setEmailResult(
             `Error al enviar correo: ${err instanceof Error ? err.message : "error desconocido"}. La asignación se completó correctamente.`,
@@ -1013,14 +1119,13 @@ export default function AssignOSIModal({
                       </Button>
                     </div>
                   </div>
-                  <Textarea
-                    value={emailBody}
-                    onChange={(e) => {
-                      setEmailBody(e.target.value);
+                  <WysiwygEditor
+                    html={emailBody}
+                    onChange={(html) => {
+                      setEmailBody(html);
                       setUserEditedBody(true);
                     }}
-                    className="font-mono text-xs min-h-[320px] whitespace-pre-wrap"
-                    placeholder="Cuerpo del correo..."
+                    minHeight="260px"
                   />
                 </div>
 
@@ -1175,7 +1280,90 @@ export default function AssignOSIModal({
                   asignación.
                 </p>
               )}
+
+              {/* Client Confirmation (No-Reply) */}
+              {selectedOsiId && (
+                <div className="mt-4 p-3 rounded-lg border border-blue-100 bg-blue-50/50 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-medium text-gray-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={notifyClient}
+                        onChange={(e) => setNotifyClient(e.target.checked)}
+                        className="rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+                      />
+                      <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Enviar confirmación al cliente (no-reply)</span>
+                      {clientContactName && (
+                        <span className="text-gray-500 font-normal">
+                          — {clientContactName}
+                        </span>
+                      )}
+                    </label>
+                    {clientTemplate && (
+                      <button
+                        type="button"
+                        onClick={() => setShowClientPreview((p) => !p)}
+                        className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800"
+                      >
+                        {showClientPreview ? (
+                          <>
+                            <EyeOff className="w-3 h-3" />
+                            Ocultar vista previa
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3" />
+                            Vista previa
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {notifyClient && (
+                    <div className="space-y-1.5">
+                      <input
+                        type="email"
+                        value={clientEmail}
+                        onChange={(e) => setClientEmail(e.target.value)}
+                        placeholder="Correo de la persona de contacto del cliente (dejar vacío para omitir)"
+                        className="flex w-full rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-500"
+                      />
+                      <p className="text-[11px] text-gray-500 flex items-center gap-1">
+                        <Paperclip className="w-3 h-3 text-gray-400 shrink-0" />
+                        Se adjuntará automáticamente la Ficha Técnica del facilitador en PDF.
+                      </p>
+                    </div>
+                  )}
+
+                  {showClientPreview && clientPreview && (
+                    <div className="mt-2 p-2.5 bg-white border border-blue-100 rounded-md text-xs space-y-1.5">
+                      <div className="font-medium text-gray-700">
+                        <span className="text-gray-400">Asunto: </span>
+                        {clientPreview.subject}
+                      </div>
+                      <div
+                        className="prose prose-sm max-w-none text-gray-600 text-[11px] leading-relaxed max-h-48 overflow-y-auto border-t border-gray-100 pt-1.5 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2 [&_td]:py-1"
+                        dangerouslySetInnerHTML={{
+                          __html: isHtmlContent(clientPreview.body)
+                            ? clientPreview.body
+                            : plainTextToHtml(clientPreview.body),
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Execution date passed notice */}
+            {executionDatePassedReason && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-md flex items-start gap-2 text-red-700 text-sm">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>{executionDatePassedReason}</span>
+              </div>
+            )}
 
             {/* Error / Success / Email result */}
             {error && (

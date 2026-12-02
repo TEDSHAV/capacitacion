@@ -137,11 +137,14 @@ export async function proxy(request: NextRequest) {
     );
 
     if (isNegocios && isAnalistaOCoordinador) {
-      const facilitadoresPath = "/dashboard/capacitacion/gestion-de-facilitadores";
-      if (request.nextUrl.pathname.startsWith(facilitadoresPath)) {
+      const allowedPaths = [
+        "/dashboard/capacitacion/gestion-de-facilitadores",
+        "/dashboard/capacitacion/registro-correos",
+      ];
+      if (allowedPaths.some((p) => request.nextUrl.pathname.startsWith(p))) {
         return supabaseResponse;
       }
-      return NextResponse.redirect(new URL(facilitadoresPath, request.url));
+      return NextResponse.redirect(new URL(allowedPaths[0], request.url));
     }
 
     // Rule 2: Allow access if user is admin or superadmin for this app

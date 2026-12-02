@@ -16,6 +16,7 @@
 
 import nodemailer from "nodemailer";
 import type { SendMailInput, SendResult } from "@/types/email";
+import { isHtmlContent, htmlToPlainText, wrapEmailHtml } from "./html-utils";
 
 let _transporter: nodemailer.Transporter | null = null;
 
@@ -76,14 +77,19 @@ export async function sendMail(input: SendMailInput): Promise<SendResult> {
 
   try {
     const transporter = getTransporter();
-    const html = input.html || textToBasicHtml(input.text);
-    const from = fromAddress();
+    const isRich = isHtmlContent(input.text);
+    const html =
+      input.html ||
+      (isRich ? wrapEmailHtml(input.text) : textToBasicHtml(input.text));
+    const plainText = isRich ? htmlToPlainText(input.text) : input.text;
+    const from = input.from || fromAddress();
 
     const info = await transporter.sendMail({
       from,
+      replyTo: input.replyTo,
       to: input.to,
       subject: input.subject,
-      text: input.text,
+      text: plainText,
       html,
       attachments: input.attachments?.map((a) => ({
         filename: a.filename,

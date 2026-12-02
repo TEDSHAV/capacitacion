@@ -27,3 +27,47 @@ export function getSessionCount(osi?: OSISessionCountData | null): number {
   return maxVal > 0 ? maxVal : 1;
 }
 
+/**
+ * Returns a user-facing reason string if the target execution date for an OSI
+ * (or specific session) is strictly before today in Venezuela (America/Caracas),
+ * or null if the date is today, in the future, or not yet confirmed.
+ */
+export function getExecutionDatePassedReason(
+  sessions: Array<{ nro_sesion: number; fecha: string | null }>,
+  nroSesion: number | null,
+  fallbackFechaInicio?: string | null,
+): string | null {
+  const todayVE = new Date().toLocaleDateString("en-CA", {
+    timeZone: "America/Caracas",
+  });
+
+  const normalizeDate = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    const m = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : null;
+  };
+
+  let targetDate: string | null = null;
+
+  if (nroSesion != null) {
+    const match = sessions.find((s) => s.nro_sesion === nroSesion);
+    targetDate = normalizeDate(match?.fecha);
+  } else {
+    const dates = sessions
+      .map((s) => normalizeDate(s.fecha))
+      .filter((d): d is string => d !== null)
+      .sort();
+    if (dates.length > 0) {
+      // For all-sessions assignment, block only if the latest session date has already passed.
+      targetDate = dates[dates.length - 1];
+    } else {
+      targetDate = normalizeDate(fallbackFechaInicio);
+    }
+  }
+
+  if (!targetDate || targetDate >= todayVE) return null;
+
+  const [y, m, d] = targetDate.split("-");
+  return `La fecha de ejecución ya pasó (${d}/${m}/${y}), por lo que no es posible asignar un facilitador.`;
+}
+

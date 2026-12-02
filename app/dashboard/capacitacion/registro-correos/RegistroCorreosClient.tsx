@@ -15,6 +15,7 @@ import {
 import { getEmailLogs } from "@/app/actions/email-log";
 import type { EmailLogEntry, EmailLogStatus } from "@/types/email";
 import { toTitleCase } from "@/utils/string-utils";
+import { isHtmlContent } from "@/lib/email/html-utils";
 
 const STATUS_LABELS: Record<EmailLogStatus, string> = {
   sent: "Enviado",
@@ -224,9 +225,17 @@ export default function RegistroCorreosClient() {
                       <tr className="bg-gray-50">
                         <td colSpan={8} className="px-8 py-4">
                           <div className="space-y-3">
-                            <div>
-                              <span className="text-xs font-semibold text-gray-500 uppercase">Fecha completa</span>
-                              <p className="text-sm text-gray-700">{formatDate(log.sent_at)}</p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <span className="text-xs font-semibold text-gray-500 uppercase">Fecha completa</span>
+                                <p className="text-sm text-gray-700">{formatDate(log.sent_at)}</p>
+                              </div>
+                              {log.sent_by_name && (
+                                <div>
+                                  <span className="text-xs font-semibold text-gray-500 uppercase">Enviado por</span>
+                                  <p className="text-sm text-gray-700">{toTitleCase(log.sent_by_name)}</p>
+                                </div>
+                              )}
                             </div>
                             <div>
                               <span className="text-xs font-semibold text-gray-500 uppercase">Asunto</span>
@@ -234,9 +243,16 @@ export default function RegistroCorreosClient() {
                             </div>
                             <div>
                               <span className="text-xs font-semibold text-gray-500 uppercase">Cuerpo</span>
-                              <pre className="text-xs text-gray-700 whitespace-pre-wrap font-mono bg-white border border-gray-200 rounded-md p-3 mt-1 max-h-64 overflow-y-auto">
-                                {log.body_sent}
-                              </pre>
+                              {isHtmlContent(log.body_sent) ? (
+                                <div
+                                  className="prose prose-sm max-w-none text-xs text-gray-700 bg-white border border-gray-200 rounded-md p-3 mt-1 max-h-64 overflow-y-auto [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2 [&_td]:py-1"
+                                  dangerouslySetInnerHTML={{ __html: log.body_sent }}
+                                />
+                              ) : (
+                                <pre className="text-xs text-gray-700 whitespace-pre-wrap font-mono bg-white border border-gray-200 rounded-md p-3 mt-1 max-h-64 overflow-y-auto">
+                                  {log.body_sent}
+                                </pre>
+                              )}
                             </div>
                             {log.error_message && (
                               <div>

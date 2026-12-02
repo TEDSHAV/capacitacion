@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { WysiwygEditor } from "@/components/ui/WysiwygEditor";
+import { isHtmlContent, plainTextToHtml } from "@/lib/email/html-utils";
 import {
   Loader2,
   AlertCircle,
@@ -52,6 +53,7 @@ export default function PlantillasEmailClient() {
   });
   const [formError, setFormError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  const [insertToken, setInsertToken] = useState<{ text: string; seq: number } | null>(null);
 
   const loadTemplates = useCallback(async () => {
     setLoading(true);
@@ -440,18 +442,51 @@ export default function PlantillasEmailClient() {
                     {showPreview ? "Ocultar vista previa" : "Vista previa"}
                   </button>
                 </div>
-                <Textarea
-                  value={form.body}
-                  onChange={(e) => setForm({ ...form, body: e.target.value })}
-                  className="font-mono text-xs min-h-[360px] whitespace-pre-wrap"
-                  placeholder="Cuerpo del correo con {{placeholders}}..."
+                <WysiwygEditor
+                  html={form.body}
+                  onChange={(html) => setForm((prev) => ({ ...prev, body: html }))}
+                  minHeight="320px"
+                  insertToken={insertToken}
                 />
-                <p className="text-xs text-gray-400 mt-1">
-                  Placeholders disponibles:{" "}
-                  <code className="text-gray-600">
-                    {"{{facilitador_nombre}} {{curso}} {{empresa}} {{nro_osi}} {{osi}} {{fechas}} {{horario}} {{duracion}} {{direccion}} {{contacto}} {{contacto_telefono}} {{contacto_email}} {{honorarios}} {{traslado}} {{impresion}} {{observaciones}}"}
-                  </code>
-                </p>
+                <div className="mt-2">
+                  <span className="text-xs text-gray-500 block mb-1">
+                    Placeholders disponibles (clic para insertar):
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      "{{facilitador_nombre}}",
+                      "{{curso}}",
+                      "{{empresa}}",
+                      "{{nro_osi}}",
+                      "{{osi}}",
+                      "{{fechas}}",
+                      "{{horario}}",
+                      "{{duracion}}",
+                      "{{direccion}}",
+                      "{{contacto}}",
+                      "{{contacto_telefono}}",
+                      "{{contacto_email}}",
+                      "{{honorarios}}",
+                      "{{traslado}}",
+                      "{{impresion}}",
+                      "{{observaciones}}",
+                    ].map((ph) => (
+                      <button
+                        key={ph}
+                        type="button"
+                        onClick={() =>
+                          setInsertToken((prev) => ({
+                            text: ph,
+                            seq: (prev?.seq ?? 0) + 1,
+                          }))
+                        }
+                        className="px-1.5 py-0.5 text-[11px] font-mono bg-slate-100 hover:bg-teal-50 hover:text-teal-700 text-slate-700 border border-slate-200 rounded transition-colors"
+                      >
+                        {ph}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               {showPreview && preview && (
@@ -462,9 +497,14 @@ export default function PlantillasEmailClient() {
                   <div className="text-sm font-medium text-gray-900 mb-2">
                     {preview.subject}
                   </div>
-                  <div className="text-xs text-gray-700 whitespace-pre-wrap border-t border-gray-200 pt-2">
-                    {preview.body}
-                  </div>
+                  <div
+                    className="prose prose-sm max-w-none text-xs text-gray-700 border-t border-gray-200 pt-2 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2 [&_td]:py-1"
+                    dangerouslySetInnerHTML={{
+                      __html: isHtmlContent(preview.body)
+                        ? preview.body
+                        : plainTextToHtml(preview.body),
+                    }}
+                  />
                 </div>
               )}
 

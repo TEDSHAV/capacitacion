@@ -3,7 +3,8 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { WysiwygEditor } from "@/components/ui/WysiwygEditor";
+import { htmlToPlainText, isHtmlContent, plainTextToHtml } from "@/lib/email/html-utils";
 import {
   Loader2,
   UserPlus,
@@ -47,6 +48,7 @@ import {
 import { getEmailLogsForOSI } from "@/app/actions/email-log";
 import { uploadFileDirectToB2 } from "@/lib/email/b2-direct-upload";
 import { toTitleCase } from "@/utils/string-utils";
+import { getExecutionDatePassedReason } from "@/lib/osi-utils";
 import { renderTemplateBoth, emailContextToMap } from "@/lib/email/template-render";
 import type {
   UploadedAttachment,
@@ -87,6 +89,9 @@ interface AssignmentRow {
   id: number;
   facilitador_id?: number;
   nro_sesion: number | null;
+  assigned_by?: string | null;
+  assigned_by_name?: string | null;
+  created_at?: string | null;
   facilitadores?: {
     id?: number;
     nombre_apellido?: string;
@@ -139,7 +144,7 @@ export default function AssignFacilitadorModal({
   const handleCopyBody = async () => {
     if (!emailBody) return;
     try {
-      await navigator.clipboard.writeText(emailBody);
+      await navigator.clipboard.writeText(htmlToPlainText(emailBody));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
@@ -176,14 +181,15 @@ export default function AssignFacilitadorModal({
       }
     }
 
-    navigator.clipboard.writeText(emailBody).catch(() => {});
+    const plainBody = htmlToPlainText(emailBody);
+    navigator.clipboard.writeText(plainBody).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
 
     if (mode === "app") {
       const appUrl = phoneParam
-        ? `whatsapp://send?phone=${phoneParam}&text=${encodeURIComponent(emailBody)}`
-        : `whatsapp://send?text=${encodeURIComponent(emailBody)}`;
+        ? `whatsapp://send?phone=${phoneParam}&text=${encodeURIComponent(plainBody)}`
+        : `whatsapp://send?text=${encodeURIComponent(plainBody)}`;
       const a = document.createElement("a");
       a.href = appUrl;
       a.target = "_top";
@@ -195,8 +201,8 @@ export default function AssignFacilitadorModal({
 
     // Direct WhatsApp Web URL (bypasses wa.me intermediary landing page)
     const webUrl = phoneParam
-      ? `https://web.whatsapp.com/send?phone=${phoneParam}&text=${encodeURIComponent(emailBody)}`
-      : `https://web.whatsapp.com/send?text=${encodeURIComponent(emailBody)}`;
+      ? `https://web.whatsapp.com/send?phone=${phoneParam}&text=${encodeURIComponent(plainBody)}`
+      : `https://web.whatsapp.com/send?text=${encodeURIComponent(plainBody)}`;
 
     // Use named target "whatsapp_web" without noopener so the browser can reuse
     // and focus the existing WhatsApp Web tab rather than creating multiple conflicting tabs.
@@ -268,7 +274,10 @@ export default function AssignFacilitadorModal({
         );
       }
       setFacilitators(facilitatorsData || []);
-      setTemplates(templatesData || []);
+      const facTemplates = (templatesData || []).filter(
+        (t) => !t.event_type || t.event_type === "asignacion_facilitador",
+      );
+      setTemplates(facTemplates);
       setEmailConfigured(configured);
       setRealSessionCount(sessionInfo.totalCount);
       setSessionDetails(sessionInfo.sessions);
@@ -286,8 +295,8 @@ export default function AssignFacilitadorModal({
 
 
       // Pick the default template automatically.
-      if (templatesData && templatesData.length > 0) {
-        const def = templatesData.find((t) => t.is_default) || templatesData[0];
+      if (facTemplates.length > 0) {
+        const def = facTemplates.find((t) => t.is_default) || facTemplates[0];
         setSelectedTemplateId(def.id.toString());
         // Load the default template's subject/body once.
         const defaultTpl = await getDefaultEmailTemplate("asignacion_facilitador");
@@ -517,35 +526,71 @@ export default function AssignFacilitadorModal({
     const assignmentId = result.data?.id ?? null;
     let assignMsg = "Facilitador asignado exitosamente";
 
-    // Send email if requested.
+    // Send emails if requested.
     if (sendEmail) {
-      if (!emailTo.trim()) {
-        setEmailResult("No se envió el correo: el facilitador no tiene email registrado.");
+      const shouldSendFac = Boolean(emailTo.trim());
+      const shouldSendClient = Boolean(notifyClient && clientEmail.trim());
+      const facIdNum = parseInt(selectedFacilitadorId);
+
+      if (!shouldSendFac && !shouldSendClient) {
+        setEmailResult("No se envió ningún correo: faltan destinatarios.");
         setSuccess(assignMsg + " (sin correo: falta email)");
       } else {
         setSending(true);
+        const resultParts: string[] = [];
         try {
-          const sendRes = await sendAssignmentEmail({
-            osiId,
-            facilitadorId: parseInt(selectedFacilitadorId),
-            assignmentId,
-            to: emailTo,
-            subject: emailSubject,
-            body: emailBody,
-            templateId: selectedTemplateId ? parseInt(selectedTemplateId) : null,
-            attachments: attachments.length > 0 ? attachments : undefined,
-            linkExpiryDays: parseInt(linkExpiryDays),
-          });
-          if (sendRes.status === "sent") {
-            setEmailResult("Correo enviado exitosamente");
-            assignMsg += " y correo enviado";
-          } else if (sendRes.status === "not_configured") {
-            setEmailResult("Servidor de correo no configurado — el correo no se envió. Contacte al administrador.");
-            assignMsg += " (correo omitido: no configurado)";
-          } else {
-            setEmailResult(`Error al enviar correo: ${sendRes.error || "error desconocido"}. La asignación se completó correctamente.`);
-            assignMsg += " (correo falló)";
+          const [facRes, clientRes] = await Promise.all([
+            shouldSendFac
+              ? sendAssignmentEmail({
+                  osiId,
+                  facilitadorId: facIdNum,
+                  assignmentId,
+                  to: emailTo,
+                  subject: emailSubject,
+                  body: emailBody,
+                  templateId: selectedTemplateId ? parseInt(selectedTemplateId) : null,
+                  attachments: attachments.length > 0 ? attachments : undefined,
+                  linkExpiryDays: parseInt(linkExpiryDays),
+                })
+              : Promise.resolve(null),
+            shouldSendClient
+              ? sendClientConfirmationEmail({
+                  osiId,
+                  facilitadorId: facIdNum,
+                  clientEmail: clientEmail.trim(),
+                  assignmentId,
+                  templateId: clientTemplate && clientTemplate.id > 0 ? clientTemplate.id : null,
+                  nroSesion,
+                })
+              : Promise.resolve(null),
+          ]);
+
+          if (facRes) {
+            if (facRes.status === "sent") {
+              resultParts.push("Correo al facilitador enviado exitosamente");
+              assignMsg += " y correo enviado";
+            } else if (facRes.status === "not_configured") {
+              resultParts.push("Servidor de correo no configurado — correo al facilitador omitido");
+              assignMsg += " (correo omitido: no configurado)";
+            } else {
+              resultParts.push(`Error en correo al facilitador: ${facRes.error || "error desconocido"}`);
+              assignMsg += " (correo falló)";
+            }
+          } else if (!emailTo.trim()) {
+            resultParts.push("Facilitador sin email registrado");
           }
+
+          if (clientRes) {
+            if (clientRes.status === "sent") {
+              resultParts.push("Confirmación al cliente enviada exitosamente");
+            } else if (clientRes.status === "not_configured") {
+              resultParts.push("Confirmación al cliente omitida (SMTP no configurado)");
+            } else {
+              resultParts.push(`Error en confirmación al cliente: ${clientRes.error || "error desconocido"}`);
+            }
+          }
+
+          setEmailResult(resultParts.join(" · "));
         } catch (err) {
           setEmailResult(
             `Error al enviar correo: ${err instanceof Error ? err.message : "error desconocido"}. La asignación se completó correctamente.`,
@@ -606,9 +651,29 @@ export default function AssignFacilitadorModal({
 
 
   const canSendEmail = useMemo(
-    () => Boolean(selectedFacilitadorId && emailTo.trim() && emailSubject.trim() && emailBody.trim()),
-    [selectedFacilitadorId, emailTo, emailSubject, emailBody],
+    () =>
+      Boolean(
+        selectedFacilitadorId &&
+          ((emailTo.trim() && emailSubject.trim() && emailBody.trim()) ||
+            (notifyClient && clientEmail.trim())),
+      ),
+    [selectedFacilitadorId, emailTo, emailSubject, emailBody, notifyClient, clientEmail],
   );
+
+  const clientPreview = useMemo(() => {
+    if (!showClientPreview || !clientTemplate) return null;
+    if (!emailContext) {
+      return {
+        subject: clientTemplate.subject,
+        body: clientTemplate.body,
+      };
+    }
+    return renderTemplateBoth(
+      clientTemplate.subject,
+      clientTemplate.body,
+      emailContextToMap(emailContext),
+    );
+  }, [showClientPreview, clientTemplate, emailContext]);
 
   const selectedFacIdNum = selectedFacilitadorId ? parseInt(selectedFacilitadorId) : null;
   const isGlobalOther = Boolean(
@@ -629,7 +694,15 @@ export default function AssignFacilitadorModal({
         (a.nro_sesion === parseInt(selectedSession) || a.nro_sesion === null)
     )
   );
-  const isAssignmentBlocked = isGlobalOther || isAllColliding || isSlotTaken;
+  const executionDatePassedReason = useMemo(() => {
+    if (!sessionCountLoaded) return null;
+    const nro = selectedSession === "all" ? null : parseInt(selectedSession);
+    return getExecutionDatePassedReason(sessionDetails, nro);
+  }, [sessionCountLoaded, sessionDetails, selectedSession]);
+
+  const isAssignmentBlocked = Boolean(
+    isGlobalOther || isAllColliding || isSlotTaken || executionDatePassedReason,
+  );
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] animate-in fade-in duration-200 p-4">
@@ -688,6 +761,21 @@ export default function AssignFacilitadorModal({
                           <Layers className="w-3 h-3" />
                           {sessionLabel(a.nro_sesion)}
                         </span>
+                        {(a.assigned_by_name || a.created_at) && (
+                          <span
+                            className="text-[11px] text-gray-400 mt-0.5"
+                            title={
+                              a.created_at
+                                ? new Date(a.created_at).toLocaleString("es-VE")
+                                : undefined
+                            }
+                          >
+                            {a.assigned_by_name
+                              ? `Asignado por ${toTitleCase(a.assigned_by_name)}`
+                              : "Asignado"}
+                            {a.created_at ? ` · ${formatRelativeTime(a.created_at)}` : ""}
+                          </span>
+                        )}
                         {log && (
                           <span
                             className={`text-xs flex items-center gap-1 mt-1 ${
@@ -1028,14 +1116,13 @@ export default function AssignFacilitadorModal({
                       </Button>
                     </div>
                   </div>
-                  <Textarea
-                    value={emailBody}
-                    onChange={(e) => {
-                      setEmailBody(e.target.value);
+                  <WysiwygEditor
+                    html={emailBody}
+                    onChange={(html) => {
+                      setEmailBody(html);
                       setUserEditedBody(true);
                     }}
-                    className="font-mono text-xs min-h-[320px] whitespace-pre-wrap"
-                    placeholder="Cuerpo del correo..."
+                    minHeight="260px"
                   />
                 </div>
 
@@ -1184,7 +1271,88 @@ export default function AssignFacilitadorModal({
                   Seleccione un facilitador para poblar el correo con los datos de la OSI.
                 </p>
               )}
+
+              {/* Client Confirmation (No-Reply) */}
+              <div className="mt-4 p-3 rounded-lg border border-blue-100 bg-blue-50/50 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-medium text-gray-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={notifyClient}
+                      onChange={(e) => setNotifyClient(e.target.checked)}
+                      className="rounded border-gray-300 text-teal-600 focus:ring-teal-500"
+                    />
+                    <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Enviar confirmación al cliente (no-reply)</span>
+                    {clientContactName && (
+                      <span className="text-gray-500 font-normal">
+                        — {clientContactName}
+                      </span>
+                    )}
+                  </label>
+                  {clientTemplate && (
+                    <button
+                      type="button"
+                      onClick={() => setShowClientPreview((p) => !p)}
+                      className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800"
+                    >
+                      {showClientPreview ? (
+                        <>
+                          <EyeOff className="w-3 h-3" />
+                          Ocultar vista previa
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3 h-3" />
+                          Vista previa
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {notifyClient && (
+                  <div className="space-y-1.5">
+                    <input
+                      type="email"
+                      value={clientEmail}
+                      onChange={(e) => setClientEmail(e.target.value)}
+                      placeholder="Correo de la persona de contacto del cliente (dejar vacío para omitir)"
+                      className="flex w-full rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-500"
+                    />
+                    <p className="text-[11px] text-gray-500 flex items-center gap-1">
+                      <Paperclip className="w-3 h-3 text-gray-400 shrink-0" />
+                      Se adjuntará automáticamente la Ficha Técnica del facilitador en PDF.
+                    </p>
+                  </div>
+                )}
+
+                {showClientPreview && clientPreview && (
+                  <div className="mt-2 p-2.5 bg-white border border-blue-100 rounded-md text-xs space-y-1.5">
+                    <div className="font-medium text-gray-700">
+                      <span className="text-gray-400">Asunto: </span>
+                      {clientPreview.subject}
+                    </div>
+                    <div
+                      className="prose prose-sm max-w-none text-gray-600 text-[11px] leading-relaxed max-h-48 overflow-y-auto border-t border-gray-100 pt-1.5 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2 [&_th]:py-1 [&_td]:border [&_td]:border-slate-300 [&_td]:px-2 [&_td]:py-1"
+                      dangerouslySetInnerHTML={{
+                        __html: isHtmlContent(clientPreview.body)
+                          ? clientPreview.body
+                          : plainTextToHtml(clientPreview.body),
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
+
+            {/* Execution date passed notice */}
+            {executionDatePassedReason && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-md flex items-start gap-2 text-red-700 text-sm">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>{executionDatePassedReason}</span>
+              </div>
+            )}
 
             {/* Error / Success / Email result */}
             {error && (

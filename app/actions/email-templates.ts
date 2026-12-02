@@ -23,6 +23,38 @@ function slugify(s: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+const DEFAULT_CLIENT_CONFIRMATION_TEMPLATE = {
+  name: "Confirmación de Facilitador al Cliente",
+  slug: "confirmacion-facilitador-cliente",
+  event_type: "confirmacion_facilitador_cliente" as EmailEventType,
+  subject:
+    "Confirmación de Facilitador Asignado — {{curso}} (OSI {{nro_osi}})",
+  body: `Estimado/a {{contacto}},
+
+Es un placer saludarle en nombre de SHA de Venezuela.
+
+Le confirmamos que ha sido asignado el facilitador para el servicio de capacitación contratado por {{empresa}}:
+
+RESUMEN DEL SERVICIO:
+• Curso / Servicio: {{curso}}
+• N° OSI: {{nro_osi}}
+• Fecha(s): {{fechas}}
+• Horario: {{horario}}
+• Duración: {{duracion}} horas
+• Ubicación: {{direccion}}
+
+FACILITADOR ASIGNADO:
+• Nombre: {{facilitador_nombre}}
+
+📎 Adjunto a este correo encontrará la Ficha Técnica del facilitador asignado.
+
+⚠️ Este es un correo automático de confirmación (no-reply); por favor no responda a este mensaje.
+
+Atentamente,
+Coordinación de Capacitación
+SHA de Venezuela, C.A.`,
+};
+
 export async function getEmailTemplates(): Promise<EmailTemplateListItem[]> {
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -35,7 +67,35 @@ export async function getEmailTemplates(): Promise<EmailTemplateListItem[]> {
     console.error("[getEmailTemplates] error:", error);
     return [];
   }
-  return (data ?? []) as EmailTemplateListItem[];
+
+  const rows = (data ?? []) as EmailTemplateListItem[];
+  const hasClientTemplate = rows.some(
+    (t) => t.event_type === "confirmacion_facilitador_cliente",
+  );
+
+  if (!hasClientTemplate) {
+    const { data: inserted, error: insertErr } = await supabase
+      .from("capacitacion_email_templates")
+      .insert({
+        name: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.name,
+        slug: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.slug,
+        event_type: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.event_type,
+        subject: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.subject,
+        body: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.body,
+        is_default: true,
+        is_active: true,
+      })
+      .select("id, name, slug, event_type, is_default, is_active, updated_at")
+      .maybeSingle();
+
+    if (insertErr) {
+      console.warn("[getEmailTemplates] auto-seed client template warning:", insertErr.message);
+    } else if (inserted) {
+      rows.push(inserted as EmailTemplateListItem);
+    }
+  }
+
+  return rows;
 }
 
 export async function getEmailTemplate(
@@ -84,35 +144,11 @@ export async function getDefaultEmailTemplate(
     return {
       data: {
         id: -1,
-        name: "Confirmación de Facilitador al Cliente",
-        slug: "confirmacion-facilitador-cliente",
+        name: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.name,
+        slug: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.slug,
         event_type: "confirmacion_facilitador_cliente",
-        subject: "Confirmación de Facilitador: {{facilitador_nombre}} — {{curso}} (OSI {{nro_osi}})",
-        body: `Estimado/a {{contacto}},
-
-Es un placer saludarle en nombre de SHA de Venezuela.
-
-Le informamos que ha sido confirmado y asignado el facilitador para el desarrollo del servicio de capacitación contratado por {{empresa}}:
-
-DATOS DEL SERVICIO:
-• Curso / Servicio: {{curso}}
-• N° OSI: {{nro_osi}}
-• Fecha(s): {{fechas}}
-• Horario: {{horario}}
-• Duración: {{duracion}} horas
-• Ubicación / Dirección: {{direccion}}
-
-FACILITADOR ASIGNADO:
-• Facilitador: {{facilitador_nombre}}
-
-📎 Se adjunta la Ficha Técnica oficial del facilitador con su síntesis curricular, perfil profesional y competencias técnicas.
-
-Quedamos a su entera disposición para cualquier consulta o coordinación previa a la actividad.
-
-Atentamente,
-Coordinación de Capacitación
-SHA de Venezuela, C.A.
-capacitacion@shadevenezuela.com.ve`,
+        subject: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.subject,
+        body: DEFAULT_CLIENT_CONFIRMATION_TEMPLATE.body,
         is_default: true,
         is_active: true,
         created_by: null,

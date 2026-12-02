@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import type { FacilitadorHistoryEntry } from "@/types";
 import { notifyMercadeoFacilitadorAssigned } from "@/lib/email/notify-mercadeo-assignment";
 import { notifyClientFacilitadorAssigned } from "@/lib/email/notify-client-assignment";
-import { getSessionCount } from "@/lib/osi-utils";
+import { getSessionCount, getExecutionDatePassedReason } from "@/lib/osi-utils";
 
 import { toTitleCase } from "@/utils/string-utils";
 
@@ -27,6 +27,22 @@ export async function assignOSIToFacilitador(
 
   // nroSesion: null/undefined = all sessions; a specific number = that session only
   const sessionValue = nroSesion ?? null;
+
+  // 0. Block assignment if execution date has already passed
+  const sessionInfoForDate = await getOsiSessionInfo(osiId);
+  const { data: osiDateRow } = await supabase
+    .from("v_osi_formato_completo")
+    .select("fecha_inicio_real")
+    .eq("id_osi", osiId)
+    .maybeSingle();
+  const passedReason = getExecutionDatePassedReason(
+    sessionInfoForDate.sessions,
+    sessionValue,
+    osiDateRow?.fecha_inicio_real ?? null,
+  );
+  if (passedReason) {
+    return { error: passedReason };
+  }
 
   // 1. Fetch ALL active assignments for this OSI to validate session collision
   const { data: activeAssignments, error: activeErr } = await supabase
@@ -133,7 +149,8 @@ export async function assignOSIToFacilitador(
       .eq("is_active", true);
   }
 
-  // Insert new active assignment
+  // Insert new active assignment with explicit audit user + timestamp
+  const nowIso = new Date().toISOString();
   const { data, error } = await supabase
     .from("facilitador_osi_assignments")
     .insert({
@@ -143,6 +160,8 @@ export async function assignOSIToFacilitador(
       source,
       is_active: true,
       nro_sesion: sessionValue,
+      created_at: nowIso,
+      updated_at: nowIso,
     })
     .select()
     .single();
@@ -462,6 +481,7 @@ export async function getAssignmentByOSI(osiId: number) {
       nro_sesion,
       source,
       is_active,
+      assigned_by,
       created_at,
       facilitadores (
         id,
@@ -480,8 +500,37 @@ export async function getAssignmentByOSI(osiId: number) {
     return { error: error.message };
   }
 
+  const rows = data || [];
+  const assignerIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.assigned_by)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  );
+  const assignerMap = new Map<string, string>();
+  if (assignerIds.length > 0) {
+    const admin = await createAdminClient();
+    const { data: userRows } = await admin
+      .from("usuarios")
+      .select("id_auth, nombre_apellido")
+      .in("id_auth", assignerIds);
+    if (userRows) {
+      for (const u of userRows) {
+        if (u.id_auth && u.nombre_apellido) {
+          assignerMap.set(u.id_auth, u.nombre_apellido);
+        }
+      }
+    }
+  }
+
+  const enriched = rows.map((r) => ({
+    ...r,
+    assigned_by_name: r.assigned_by ? (assignerMap.get(r.assigned_by) ?? null) : null,
+  }));
+
   // Return array (multiple facilitadores possible — one per session)
-  return { data: data || [] };
+  return { data: enriched };
 }
 
 /**

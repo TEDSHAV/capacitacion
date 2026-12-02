@@ -71,6 +71,7 @@ export interface EmailLog {
 export interface EmailLogEntry extends EmailLog {
   facilitadores?: { nombre_apellido?: string } | null;
   nro_osi?: string | null;
+  sent_by_name?: string | null;
 }
 
 /**
@@ -127,6 +128,8 @@ export interface SendMailInput {
   subject: string;
   text: string;
   html?: string;
+  from?: string;
+  replyTo?: string;
   attachments?: Array<{
     filename: string;
     content: Buffer;
