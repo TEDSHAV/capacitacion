@@ -9,6 +9,7 @@ import { registerCustomCoordinates } from "@/lib/custom-certificate-generator";
 import {
   getFacilitatorDataServer,
   getSignatureDataServer,
+  getDefaultShaSignatureServer,
   getCarnetTemplateServer,
 } from "@/app/actions/certificate-data";
 import { hasSignatureImage } from "@/lib/sha-signature";
@@ -137,7 +138,7 @@ export async function GET(
               firmas: {
                 facilitator_id: cert.id_facilitador,
                 facilitator_data: cert.facilitadores,
-                sha_signature_id: cert.sha_signature_id || 1,
+                sha_signature_id: cert.sha_signature_id || null,
               },
             };
           } else {
@@ -184,7 +185,7 @@ export async function GET(
           osi_data: snapshot.osi || osiData,
           facilitator_data: snapshot.firmas?.facilitator_data || cert.facilitadores,
           facilitator_id: snapshot.firmas?.facilitator_id || cert.id_facilitador,
-          sha_signature_id: snapshot.firmas?.sha_signature_id || 1,
+          sha_signature_id: snapshot.firmas?.sha_signature_id || null,
           sha_signature_data: snapshot.firmas?.sha_signature_data,
           plantilla_certificado_archivo:
             snapshot.plantilla?.archivo_plantilla_certificado || "certificado.png",
@@ -238,17 +239,18 @@ export async function GET(
           }
         }
 
-        // Enrich missing SHA signature data from database
-        if (
-          certData.sha_signature_id &&
-          !hasSignatureImage(certData.sha_signature_data)
-        ) {
+        // Enrich missing SHA signature data from database (fall back to default Representante SHA)
+        if (!hasSignatureImage(certData.sha_signature_data)) {
           try {
-            const shaData = await getSignatureDataServer(
-              certData.sha_signature_id.toString(),
-            );
+            const shaData =
+              (certData.sha_signature_id
+                ? await getSignatureDataServer(certData.sha_signature_id.toString())
+                : null) || (await getDefaultShaSignatureServer());
             if (shaData) {
               (certData as any).sha_signature_data = shaData;
+              if (!certData.sha_signature_id && shaData.id) {
+                certData.sha_signature_id = shaData.id.toString();
+              }
             }
           } catch (e) {
             console.warn(`[BatchDownload] Failed to fetch SHA signature for cert ${cert.id}:`, e);

@@ -3,6 +3,7 @@ import { CertificateGenerator } from "./certificate-generator";
 import { generateDocumentsServer } from "./document-server-actions";
 import { getDocumentFileName } from "./document-client-utils";
 import { getResultadoActividadFilesAction } from "@/app/actions/surveys";
+import { hasSignatureImage, pickDefaultShaSignature } from "./sha-signature";
 
 export type DownloadChoice = "full" | "certificates" | "carnets" | "documents" | "resultado";
 
@@ -27,6 +28,23 @@ export async function downloadBatchAction(
   const getCarnetsFolder = () => (carnetsFolder ??= zip.folder("Carnets")!);
   const getDocsFolder = () => (docsFolder ??= zip.folder("Documentos_Adicionales")!);
   const getResultadoFolder = () => (resultadoFolder ??= zip.folder("Resultado_Actividad")!);
+
+  let cachedDefaultShaSig: any | undefined;
+  const getDefaultShaSig = async () => {
+    if (cachedDefaultShaSig !== undefined) return cachedDefaultShaSig;
+    try {
+      const res = await fetch("/api/signatures");
+      if (res.ok) {
+        const all = await res.json();
+        cachedDefaultShaSig = pickDefaultShaSignature(all) || null;
+      } else {
+        cachedDefaultShaSig = null;
+      }
+    } catch {
+      cachedDefaultShaSig = null;
+    }
+    return cachedDefaultShaSig;
+  };
 
   let filesAddedCount = 0;
   const results: { success: boolean; errors: string[] } = {
@@ -82,7 +100,7 @@ export async function downloadBatchAction(
               firmas: {
                 facilitator_id: cert.id_facilitador,
                 facilitator_data: cert.facilitadores,
-                sha_signature_id: cert.sha_signature_id || 1, // Fallback to ID 1
+                sha_signature_id: cert.sha_signature_id || null,
               }
             };
           } else {
@@ -130,7 +148,7 @@ export async function downloadBatchAction(
           osi_data: snapshot.osi || osiData,
           facilitator_data: snapshot.firmas?.facilitator_data || cert.facilitadores,
           facilitator_id: snapshot.firmas?.facilitator_id || cert.id_facilitador,
-          sha_signature_id: snapshot.firmas?.sha_signature_id || 1,
+          sha_signature_id: snapshot.firmas?.sha_signature_id || null,
           sha_signature_data: snapshot.firmas?.sha_signature_data,
           plantilla_certificado_archivo:
             snapshot.plantilla?.archivo_plantilla_certificado || "certificado.png",
@@ -138,6 +156,14 @@ export async function downloadBatchAction(
           fecha_vencimiento: snapshot.certificado?.fecha_vencimiento || cert.fecha_vencimiento,
           complemento_empresa: snapshot.osi?.complemento_empresa,
         };
+
+        if (!certData.sha_signature_id && !hasSignatureImage(certData.sha_signature_data)) {
+          const defaultSha = await getDefaultShaSig();
+          if (defaultSha) {
+            certData.sha_signature_id = defaultSha.id?.toString();
+            certData.sha_signature_data = defaultSha;
+          }
+        }
 
         const controlNumbers = {
           nro_libro: snapshot.certificado?.nro_libro || cert.nro_libro,

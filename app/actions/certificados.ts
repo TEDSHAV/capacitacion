@@ -17,7 +17,8 @@ import {
 
 import { QRService } from "@/lib/qr-service";
 import { getFacilitatorData } from "./facilitators";
-import { certificateService } from "@/lib/certificate-service";
+import { getSignatureDataServer, getDefaultShaSignatureServer } from "./certificate-data";
+import { hasSignatureImage } from "@/lib/sha-signature";
 import { generateCarnetsForBatchAction } from "./carnets";
 
 export interface CertificateRecord {
@@ -115,18 +116,19 @@ export async function saveCertificatesToDatabase(
       );
     }
 
-    if (
-      certificateData.sha_signature_id &&
-      !certificateData.sha_signature_data
-    ) {
+    if (!hasSignatureImage(certificateData.sha_signature_data)) {
       fetchTasks.push(
         (async () => {
-          const shaSignatureData = await certificateService.getSignatureData(
-            certificateData.sha_signature_id!,
-          );
+          const shaSignatureData =
+            (certificateData.sha_signature_id
+              ? await getSignatureDataServer(certificateData.sha_signature_id)
+              : null) || (await getDefaultShaSignatureServer());
 
           if (shaSignatureData) {
             updatedCertificateData.sha_signature_data = shaSignatureData;
+            if (!updatedCertificateData.sha_signature_id && shaSignatureData.id) {
+              updatedCertificateData.sha_signature_id = shaSignatureData.id.toString();
+            }
           }
         })().catch((e) => {
           console.warn("Failed to fetch SHA signature data:", e);
@@ -1247,6 +1249,8 @@ function generateContentSnapshot(
       facilitator_data: updatedCertificateData.facilitator_data,
 
       sha_signature_id: updatedCertificateData.sha_signature_id,
+
+      sha_signature_data: (updatedCertificateData as any).sha_signature_data ?? null,
     },
   };
 
@@ -2025,13 +2029,13 @@ export async function updateCertificateAction(
 
     // Preserve or enrich sha_signature_data so editing never strips the SHA signature
     let updatedCertificateData = certificateData;
-    if (certificateData.sha_signature_id && !(certificateData as any).sha_signature_data) {
+    if (!hasSignatureImage((certificateData as any).sha_signature_data)) {
       let resolvedShaData: any = null;
-      if (existingCert.snapshot_contenido) {
+      if (certificateData.sha_signature_id && existingCert.snapshot_contenido) {
         try {
           const prevSnap = JSON.parse(existingCert.snapshot_contenido);
           if (
-            prevSnap?.firmas?.sha_signature_data &&
+            hasSignatureImage(prevSnap?.firmas?.sha_signature_data) &&
             String(prevSnap.firmas.sha_signature_id) === String(certificateData.sha_signature_id)
           ) {
             resolvedShaData = prevSnap.firmas.sha_signature_data;
@@ -2042,15 +2046,17 @@ export async function updateCertificateAction(
       }
 
       if (!resolvedShaData) {
-        const { getSignatureDataServer } = await import("./certificate-data");
-        resolvedShaData = await getSignatureDataServer(
-          certificateData.sha_signature_id.toString(),
-        );
+        resolvedShaData =
+          (certificateData.sha_signature_id
+            ? await getSignatureDataServer(certificateData.sha_signature_id.toString())
+            : null) || (await getDefaultShaSignatureServer());
       }
 
       if (resolvedShaData) {
         updatedCertificateData = {
           ...certificateData,
+          sha_signature_id:
+            certificateData.sha_signature_id || resolvedShaData.id?.toString(),
           sha_signature_data: resolvedShaData,
         } as CertificateGeneration;
       }

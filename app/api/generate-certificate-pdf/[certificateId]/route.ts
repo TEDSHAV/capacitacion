@@ -4,6 +4,7 @@ import { CertificateGenerator } from "@/lib/certificate-generator";
 import { hasSignatureImage } from "@/lib/sha-signature";
 import {
   getSignatureDataServer,
+  getDefaultShaSignatureServer,
   getFacilitatorDataServer,
   getCertificateTemplateServer,
 } from "@/app/actions/certificate-data";
@@ -141,17 +142,19 @@ export async function GET(
 
     // Fetch sha signature, facilitator and template in parallel — they are independent
     const [shaSignatureData, facilitatorRaw, templateData] = await Promise.all([
-      certificateData.sha_signature_id &&
       !hasSignatureImage((certificateData as any).sha_signature_data)
-        ? getSignatureDataServer(certificateData.sha_signature_id).catch(
-            (e) => {
+        ? (certificateData.sha_signature_id
+            ? getSignatureDataServer(certificateData.sha_signature_id)
+            : Promise.resolve(null)
+          )
+            .then((data) => data || getDefaultShaSignatureServer())
+            .catch((e) => {
               console.warn(
                 "Failed to fetch SHA signature data for PDF generation:",
                 e,
               );
               return null;
-            },
-          )
+            })
         : Promise.resolve(null),
       certificateData.facilitator_id && !certificateData.facilitator_data
         ? getFacilitatorDataServer(certificateData.facilitator_id).catch(
@@ -179,6 +182,9 @@ export async function GET(
 
     if (shaSignatureData) {
       (certificateData as any).sha_signature_data = shaSignatureData;
+      if (!certificateData.sha_signature_id && shaSignatureData.id) {
+        certificateData.sha_signature_id = shaSignatureData.id.toString();
+      }
     }
 
     if (facilitatorRaw) {

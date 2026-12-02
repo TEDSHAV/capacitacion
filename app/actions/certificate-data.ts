@@ -1,6 +1,32 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { pickDefaultShaSignature } from "@/lib/sha-signature";
+
+/**
+ * Server-side action to fetch the default active Representante SHA signature
+ * (prefers es_representante_sha = true, then Francis Martinez).
+ */
+export async function getDefaultShaSignatureServer(): Promise<any | null> {
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("firmas")
+      .select("*")
+      .eq("tipo", "representante_sha")
+      .eq("is_active", true)
+      .order("id");
+
+    if (error || !data || data.length === 0) {
+      return null;
+    }
+
+    return pickDefaultShaSignature(data) || null;
+  } catch (error) {
+    console.error("Error fetching default SHA signature:", error);
+    return null;
+  }
+}
 
 /**
  * Server-side action to fetch signature data by ID

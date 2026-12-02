@@ -1242,12 +1242,17 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
                   const allSigsResponse = await fetch("/api/signatures");
                   if (allSigsResponse.ok) {
                     const allSigs = await allSigsResponse.json();
-                    const otherSigs = allSigs.filter(
-                      (sig: any) =>
-                        sig.tipo === "representante_sha" &&
-                        sig.is_active &&
-                        sig.id !== shaSignatureDataToUse?.id,
-                    );
+                    const preferred = pickDefaultShaSignature(allSigs);
+                    const otherSigs = [
+                      ...(preferred ? [preferred] : []),
+                      ...allSigs.filter(
+                        (sig: any) =>
+                          sig.tipo === "representante_sha" &&
+                          sig.is_active &&
+                          sig.id !== preferred?.id &&
+                          sig.id !== shaSignatureDataToUse?.id,
+                      ),
+                    ];
 
                     for (const sig of otherSigs) {
                       try {

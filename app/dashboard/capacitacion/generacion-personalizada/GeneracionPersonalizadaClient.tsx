@@ -24,6 +24,7 @@ import { saveCustomCertificatesToDatabase } from "@/app/actions/custom-certifica
 import { saveCustomCarnetsToDatabase } from "@/app/actions/custom-carnets";
 import { generateDocumentsServer } from "@/lib/document-server-actions";
 import { generateCustomCertificate } from "@/lib/custom-certificate-generator";
+import { pickDefaultShaSignature, resolveShaSignatureImage } from "@/lib/sha-signature";
 import { CustomCarnetGenerator } from "@/lib/custom-carnet-generator";
 import { getFacilitatorsAction } from "@/app/actions/facilitators-crud";
 import { getFacilitatorData } from "@/app/actions/facilitators";
@@ -88,7 +89,7 @@ export function GeneracionPersonalizadaClient({
     horas_estimadas: 8,
     fecha_vencimiento: "",
     facilitator_id: "",
-    sha_signature_id: "",
+    sha_signature_id: pickDefaultShaSignature(signatures)?.id?.toString() || "",
     generate_documents: true,
     paperSize: "half-letter-custom" as PaperSize,
   });
@@ -386,17 +387,22 @@ export function GeneracionPersonalizadaClient({
       }
 
       let shaSignatureBase64 = "";
-      if (certificateDetails.sha_signature_id && signatures.length > 0) {
-        const shaSig = signatures.find(
-          (s: any) => s.id.toString() === certificateDetails.sha_signature_id,
-        );
+      if (signatures.length > 0) {
+        const shaSig =
+          (certificateDetails.sha_signature_id
+            ? signatures.find(
+                (s: any) => s.id.toString() === certificateDetails.sha_signature_id,
+              )
+            : null) || pickDefaultShaSignature(signatures);
         if (shaSig) {
-          if (shaSig.imagen_base64) {
-            shaSignatureBase64 = `data:image/png;base64,${shaSig.imagen_base64}`;
-          } else if (shaSig.url_imagen) {
-            shaSignatureBase64 = await preloadImage(shaSig.url_imagen);
+          try {
+            const resolved = await resolveShaSignatureImage(shaSig, preloadImage);
+            shaSignatureBase64 = resolved.image;
+            certData.sha_signature_id = resolved.data.id?.toString() || certData.sha_signature_id;
+            certData.sha_signature_data = resolved.data as any;
+          } catch {
+            certData.sha_signature_data = shaSig as any;
           }
-          certData.sha_signature_data = shaSig as any;
         }
       }
 

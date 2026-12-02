@@ -9,6 +9,7 @@ import { CustomCarnetGenerator } from "@/lib/custom-carnet-generator";
 import { previewDocumentsServer } from "@/lib/document-server-actions";
 import { getSignaturesForDropdownAction } from "@/app/actions/dropdown-data";
 import { getFacilitatorData } from "@/app/actions/facilitators";
+import { pickDefaultShaSignature, resolveShaSignatureImage } from "@/lib/sha-signature";
 import { QRService } from "@/lib/qr-service";
 import { X, RefreshCw, FileText, ChevronRight } from "lucide-react";
 
@@ -158,12 +159,20 @@ export function CustomPreviewModal({
 
       let certDataWithExtras = { ...certificateData };
 
-      if (shaSignatureId && signatures.length > 0) {
-        const shaSig = signatures.find(
-          (s: any) => s.id.toString() === shaSignatureId,
-        );
+      let shaSignatureBase64 = "";
+      if (signatures.length > 0) {
+        const shaSig =
+          (shaSignatureId
+            ? signatures.find((s: any) => s.id.toString() === shaSignatureId)
+            : null) || pickDefaultShaSignature(signatures);
         if (shaSig) {
-          (certDataWithExtras as any).sha_signature_data = shaSig;
+          try {
+            const resolved = await resolveShaSignatureImage(shaSig, preloadImage);
+            shaSignatureBase64 = resolved.image;
+            (certDataWithExtras as any).sha_signature_data = resolved.data;
+          } catch {
+            (certDataWithExtras as any).sha_signature_data = shaSig;
+          }
         }
       }
 
@@ -172,13 +181,6 @@ export function CustomPreviewModal({
           ...certDataWithExtras,
           facilitator_data: facilitatorData,
         } as any;
-      }
-
-      let shaSignatureBase64 = "";
-      if ((certDataWithExtras as any).sha_signature_data?.url_imagen) {
-        shaSignatureBase64 = await preloadImage(
-          (certDataWithExtras as any).sha_signature_data.url_imagen,
-        );
       }
 
       let facilitatorSignatureBase64 = "";

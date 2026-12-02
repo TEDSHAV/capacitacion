@@ -16,7 +16,6 @@ export async function GET(
       .from("firmas")
       .select("*")
       .eq("id", id)
-      .eq("is_active", true)
       .single();
 
     if (error) {

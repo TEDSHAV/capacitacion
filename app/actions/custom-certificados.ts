@@ -5,7 +5,8 @@ import { CertificateGeneration, Facilitador } from "@/types";
 import { CustomParticipant } from "@/lib/custom-participant-types";
 import { CertCoordinateConfig } from "@/lib/custom-coordinate-types";
 import { getFacilitatorData } from "./facilitators";
-import { certificateService } from "@/lib/certificate-service";
+import { getSignatureDataServer, getDefaultShaSignatureServer } from "./certificate-data";
+import { hasSignatureImage } from "@/lib/sha-signature";
 
 export interface CustomCertificateRecord {
   id_participante?: number | null;
@@ -247,13 +248,17 @@ export async function saveCustomCertificatesToDatabase(
       }
     }
 
-    if (certificateData.sha_signature_id && !certificateData.sha_signature_data) {
+    if (!hasSignatureImage(certificateData.sha_signature_data)) {
       try {
-        const shaSignatureData = await certificateService.getSignatureData(
-          certificateData.sha_signature_id,
-        );
+        const shaSignatureData =
+          (certificateData.sha_signature_id
+            ? await getSignatureDataServer(certificateData.sha_signature_id)
+            : null) || (await getDefaultShaSignatureServer());
         if (shaSignatureData) {
           updatedCertificateData.sha_signature_data = shaSignatureData;
+          if (!updatedCertificateData.sha_signature_id && shaSignatureData.id) {
+            updatedCertificateData.sha_signature_id = shaSignatureData.id.toString();
+          }
         }
       } catch (e) {
         console.warn("Failed to fetch SHA signature data:", e);
