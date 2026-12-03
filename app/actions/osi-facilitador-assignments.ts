@@ -171,29 +171,32 @@ export async function assignOSIToFacilitador(
     return { error: error.message };
   }
 
-  // Asynchronously notify Mercadeo
-  notifyMercadeoFacilitadorAssigned({
-    osiId,
-    facilitadorId,
-    assignmentId: data.id,
-    assignedBy,
-  }).catch((err) => {
-    console.error("[assignOSIToFacilitador] Error sending notification to Mercadeo:", err);
-  });
-
-  // Asynchronously notify Client contact if requested
-  if (clientNotification?.send && clientNotification.clientEmail?.trim()) {
-    notifyClientFacilitadorAssigned({
+  // Only trigger assignment emails for direct modal assignments, never for requisicion syncs
+  if (source === "direct") {
+    // Asynchronously notify Mercadeo
+    notifyMercadeoFacilitadorAssigned({
       osiId,
       facilitadorId,
-      clientEmail: clientNotification.clientEmail.trim(),
       assignmentId: data.id,
       assignedBy,
-      templateId: clientNotification.templateId,
-      nroSesion: sessionValue,
     }).catch((err) => {
-      console.error("[assignOSIToFacilitador] Error sending notification to Client:", err);
+      console.error("[assignOSIToFacilitador] Error sending notification to Mercadeo:", err);
     });
+
+    // Asynchronously notify Client contact if requested
+    if (clientNotification?.send && clientNotification.clientEmail?.trim()) {
+      notifyClientFacilitadorAssigned({
+        osiId,
+        facilitadorId,
+        clientEmail: clientNotification.clientEmail.trim(),
+        assignmentId: data.id,
+        assignedBy,
+        templateId: clientNotification.templateId,
+        nroSesion: sessionValue,
+      }).catch((err) => {
+        console.error("[assignOSIToFacilitador] Error sending notification to Client:", err);
+      });
+    }
   }
 
   revalidatePath("/dashboard/capacitacion/gestion-de-facilitadores");
