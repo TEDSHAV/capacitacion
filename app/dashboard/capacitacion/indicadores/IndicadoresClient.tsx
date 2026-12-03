@@ -536,7 +536,7 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
                     <button
                       onClick={() => setIsExportModalOpen(true)}
                       className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white border border-gray-200 text-gray-700 hover:border-sky-300 hover:text-sky-700 hover:bg-sky-50 transition-all shadow-sm self-start sm:self-auto"
-                      title="Exportar Indicador de calidad (PDF / XLSX)"
+                      title="Ver Indicador de calidad (PDF)"
                     >
                       <Download className="w-4 h-4 text-sky-600" />
                       <span>Indicador de calidad</span>

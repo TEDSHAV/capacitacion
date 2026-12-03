@@ -297,6 +297,7 @@ export async function getIndicadoresFacilitadores(
           .from("facilitadores")
           .select("id, nombre_apellido")
           .order("nombre_apellido", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to),
       "facilitadores",
     );

@@ -1,6 +1,12 @@
 "use client";
 
 import type { GestionMesIndicadores, GestionMensualResponse, IndicadorOsiItem } from "@/types";
+import { isMesTracked } from "@/lib/indicadores-cutoff";
+
+const MESES_FULL = [
+  "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
+  "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE",
+];
 
 interface Props {
   data: GestionMensualResponse;
@@ -212,6 +218,54 @@ export default function GestionMensualTable({
           </tbody>
         </table>
       </div>
+      {(() => {
+        const m = data.meses.find((x) => x.mes === selectedMes);
+        if (!m) return null;
+        const execItems = data.metricOsis?.[`ejecutadasMes_${m.mes}`];
+        const pendItems = data.metricOsis?.[`pendientesProximosMeses_${m.mes}`];
+        if (!execItems && !pendItems) return null;
+
+        const parts: string[] = [];
+        if (execItems && execItems.length > 0) {
+          const delMes = execItems.filter((x) => x.fechaEmision?.slice(0, 7) === m.mes).length;
+          const anteriores = execItems.length - delMes;
+          parts.push(
+            `De las ${m.osisEjecutadasMes} ejecutadas: ${delMes} fueron emitidas en el mes y ${anteriores} venían de meses anteriores.`
+          );
+        }
+        if (pendItems && pendItems.length > 0) {
+          const futuras = pendItems.filter(
+            (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes
+          ).length;
+          const sinFecha = pendItems.filter((x) => !x.fechaPlanificada).length;
+          const arrastradasSig = pendItems.filter((x) => {
+            const mp = x.fechaPlanificada?.slice(0, 7);
+            return !!mp && isMesTracked(mp) && mp <= m.mes;
+          }).length;
+          const prevUntracked = pendItems.length - futuras - sinFecha - arrastradasSig;
+          const pendDetails = [
+            `${arrastradasSig} pasan como pendiente del mes anterior al mes siguiente`,
+            `${futuras} están planificadas para meses posteriores`,
+            `${sinFecha} no tienen fecha planificada`,
+          ];
+          if (prevUntracked > 0) {
+            pendDetails.push(`${prevUntracked} provienen de meses previos al seguimiento`);
+          }
+          parts.push(
+            `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${pendDetails.join(", ")}.`
+          );
+        }
+        if (parts.length === 0) return null;
+
+        const [y, mm] = m.mes.split("-");
+        const fullLabel = `${MESES_FULL[parseInt(mm, 10) - 1] || m.label.toUpperCase()} ${y}`;
+
+        return (
+          <div className="px-5 py-2.5 bg-sky-50/70 border-t border-sky-100 text-xs text-sky-900 font-medium">
+            <span className="font-bold">Desglose {fullLabel}:</span> {parts.join(" ")}
+          </div>
+        );
+      })()}
       <div className="px-5 py-3 text-[11px] text-gray-400 border-t border-gray-100 space-y-0.5">
         <p>
           <sup>1</sup> OSIs recibidas de Negocios según su fecha de emisión dentro del mes.

@@ -190,7 +190,7 @@ export async function getIndicadoresGestionMensual(
                 .select("osi_id")
                 .eq("facilitador_id", parseInt(filters.facilitadorId!, 10))
                 .eq("is_active", true)
-                .order("osi_id", { ascending: true })
+                .order("id", { ascending: true })
                 .range(from, to),
             "facilitador_osi_assignments",
           )

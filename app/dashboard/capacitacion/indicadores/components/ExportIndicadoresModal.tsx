@@ -1,20 +1,17 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import {
   X,
   FileText,
-  FileSpreadsheet,
   Sparkles,
   Loader2,
   Calendar,
-  Percent,
-  CheckCircle2,
-  AlertCircle,
+  Eye,
 } from "lucide-react";
-import type { GestionMensualResponse, IndicadorOsiItem, IndicadoresAggregates } from "@/types";
-import { exportIndicadoresToExcel } from "@/lib/export-indicadores-xlsx";
+import type { GestionMensualResponse, IndicadorOsiRow, IndicadoresAggregates } from "@/types";
 import { monthsInRange, sumMeses } from "@/lib/indicadores-range";
+import { trackedMonthIndicesForYear } from "@/lib/indicadores-cutoff";
 import { getIndicadoresCertificados72h } from "@/app/actions/indicadores-certificados";
 
 interface Props {
@@ -30,9 +27,53 @@ interface Props {
   };
 }
 
-function clampMeta(value: number): number {
-  if (!Number.isFinite(value)) return 85;
-  return Math.min(100, Math.max(1, Math.round(value)));
+const META_PORCENTAJE = 100;
+
+function compute72hFromRows(rows: IndicadorOsiRow[]): {
+  aggregates: IndicadoresAggregates;
+} {
+  const serviceRows = rows.filter((r) => !r.isChildService);
+  const evaluadas = serviceRows.filter((r) => r.estado === "dentro" || r.estado === "fuera");
+  const dentro = evaluadas.filter((r) => r.estado === "dentro").length;
+  const fuera = evaluadas.filter((r) => r.estado === "fuera").length;
+  const pendientes = serviceRows.filter((r) => r.estado === "pendiente");
+  const pendientesEjecucion = serviceRows.filter((r) => r.estado === "pendiente_ejecucion").length;
+  const programadas = serviceRows.filter((r) => r.estado === "programada").length;
+  const noAplica = serviceRows.filter((r) => r.estado === "no_aplica").length;
+  const enRiesgo = pendientes.filter((r) => (r.brechaDias ?? -Infinity) > 0).length;
+  const totalEvaluadas = dentro + fuera + enRiesgo;
+
+  const diasVals = evaluadas
+    .map((r) => r.diasHabiles)
+    .filter((v): v is number => v != null);
+  const avgDias = diasVals.length
+    ? Math.round((diasVals.reduce((a, b) => a + b, 0) / diasVals.length) * 10) / 10
+    : null;
+  const maxDias = diasVals.length ? Math.max(...diasVals) : null;
+  const minDias = diasVals.length ? Math.min(...diasVals) : null;
+  const maxRow = evaluadas.find((r) => r.diasHabiles === maxDias);
+  const pctCumplimiento =
+    totalEvaluadas > 0 ? Math.round((dentro / totalEvaluadas) * 1000) / 10 : null;
+
+  return {
+    aggregates: {
+      totalOsis: rows.length,
+      totalServicios: serviceRows.length,
+      totalEvaluadas,
+      dentro72: dentro,
+      fuera72: fuera,
+      pendientes: pendientes.length,
+      pendientesEjecucion,
+      programadas,
+      noAplica,
+      pctCumplimiento,
+      avgDias,
+      maxDias,
+      maxDiasOsi: maxRow?.nroOsi ?? null,
+      minDias,
+      enRiesgoPendientes: enRiesgo,
+    },
+  };
 }
 
 export default function ExportIndicadoresModal({
@@ -45,14 +86,11 @@ export default function ExportIndicadoresModal({
 }: Props) {
   const [selectedMes, setSelectedMes] = useState(initialMes || data.meses[0]?.mes || "");
   const [mesHasta, setMesHasta] = useState(initialMes || data.meses[0]?.mes || "");
-  const [metaPorcentaje, setMetaPorcentaje] = useState(85);
   const [observaciones, setObservaciones] = useState("");
   const [isPdfLoading, setIsPdfLoading] = useState(false);
-  const [isXlsxLoading, setIsXlsxLoading] = useState(false);
-  const [loading72h, setLoading72h] = useState(false);
-  const [aggregates72h, setAggregates72h] = useState<IndicadoresAggregates | null>(
-    initialAggregates72h ?? null
-  );
+  const ytdCacheRef = useRef<
+    Map<string, { aggregates: IndicadoresAggregates | null; monthly: Record<string, number | null> }>
+  >(new Map());
 
   // Sync selectedMes with initialMes whenever initialMes changes or modal is opened
   useEffect(() => {
@@ -75,55 +113,11 @@ export default function ExportIndicadoresModal({
   // Keep 72h aggregates scoped to the ending/current month (mesHasta) only
   const targetMes72h = selectedMes <= mesHasta ? mesHasta : selectedMes;
 
-  useEffect(() => {
-    if (!isOpen) return;
-    if (targetMes72h === initialMes && initialAggregates72h) {
-      setAggregates72h(initialAggregates72h);
-      setLoading72h(false);
-      return;
-    }
-    let cancelled = false;
-    async function load72h() {
-      if (!/^\d{4}-\d{2}$/.test(targetMes72h)) return;
-      const [yStr, mStr] = targetMes72h.split("-");
-      const y = parseInt(yStr, 10);
-      const m = parseInt(mStr, 10);
-      if (!Number.isFinite(y) || !Number.isFinite(m)) return;
-      const lastDay = new Date(y, m, 0).getDate();
-      setLoading72h(true);
-      try {
-        const res = await getIndicadoresCertificados72h({
-          fechaFrom: `${targetMes72h}-01`,
-          fechaTo: `${targetMes72h}-${String(lastDay).padStart(2, "0")}`,
-          empresaId: activeFilters?.empresaId || undefined,
-          facilitadorId: activeFilters?.facilitadorId || undefined,
-          estadoId: activeFilters?.estadoId || undefined,
-        });
-        if (!cancelled && res.data?.aggregates) {
-          setAggregates72h(res.data.aggregates);
-        }
-      } catch (err) {
-        console.error("Error fetching 72h for export:", err);
-      } finally {
-        if (!cancelled) setLoading72h(false);
-      }
-    }
-    load72h();
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, targetMes72h, initialMes, initialAggregates72h, activeFilters?.empresaId, activeFilters?.facilitadorId, activeFilters?.estadoId]);
-
   // Month info
   const mesesRango = useMemo(
     () => monthsInRange(data.meses, selectedMes, mesHasta),
     [data, selectedMes, mesHasta]
   );
-
-  const mes72hLabel =
-    mesesRango.find((m) => m.mes === targetMes72h)?.label ||
-    data.meses.find((m) => m.mes === targetMes72h)?.label ||
-    targetMes72h;
 
   const selectedMesLabel =
     mesesRango.length === 0
@@ -150,7 +144,7 @@ export default function ExportIndicadoresModal({
     const lines: string[] = [];
 
     lines.push(
-      `Durante ${selectedMesLabel.toUpperCase()} se recibieron ${mesData.osisRecibidas} OSIs y se ejecutaron ${mesData.osisEjecutadasMes} OSIs (incluyendo ${mesData.osisArrastradas} arrastradas de meses anteriores).`
+      `Durante ${selectedMesLabel.toUpperCase()} se recibieron ${mesData.osisRecibidas} OSIs y se ejecutaron ${mesData.osisEjecutadasMes} OSIs (incluyendo ${mesData.osisArrastradas} pendientes del mes anterior).`
     );
 
     const lastMes = mesesRango[mesesRango.length - 1];
@@ -178,10 +172,11 @@ export default function ExportIndicadoresModal({
       );
     }
 
-    if (aggregates72h && aggregates72h.totalEvaluadas > 0) {
+    const active72h = targetMes72h === initialMes ? initialAggregates72h : null;
+    if (active72h && active72h.totalEvaluadas > 0) {
       lines.push(
-        `Indicador de 3 días: ${aggregates72h.pctCumplimiento ?? 0}% de cumplimiento en emisión oportuna (${aggregates72h.dentro72} de ${aggregates72h.totalEvaluadas} OSIs a tiempo${
-          aggregates72h.avgDias != null ? `, promedio ${aggregates72h.avgDias} días hábiles` : ""
+        `Indicador de 3 días: ${active72h.pctCumplimiento ?? 0}% de cumplimiento en emisión oportuna (${active72h.dentro72} de ${active72h.totalEvaluadas} OSIs a tiempo${
+          active72h.avgDias != null ? `, promedio ${active72h.avgDias} días hábiles` : ""
         }).`
       );
     }
@@ -189,13 +184,74 @@ export default function ExportIndicadoresModal({
     setObservaciones(lines.join(" "));
   };
 
-  const handleDownloadPdf = async () => {
+  const fetch72hForPdf = async (): Promise<{
+    aggregates: IndicadoresAggregates | null;
+    monthly: Record<string, number | null>;
+  }> => {
+    if (!/^\d{4}-\d{2}$/.test(targetMes72h)) {
+      return { aggregates: initialAggregates72h ?? null, monthly: {} };
+    }
+    const cacheKey = `${targetMes72h}|${activeFilters?.empresaId || ""}|${activeFilters?.facilitadorId || ""}|${activeFilters?.estadoId || ""}`;
+    const cached = ytdCacheRef.current.get(cacheKey);
+    if (cached) return cached;
+
+    const [yStr, mStr] = targetMes72h.split("-");
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    const lastDay = new Date(y, m, 0).getDate();
+
+    const trackedIndices = trackedMonthIndicesForYear(data.year);
+    const firstTrackedMes =
+      trackedIndices.length > 0
+        ? `${data.year}-${String(trackedIndices[0] + 1).padStart(2, "0")}`
+        : `${data.year}-01`;
+    const rangeStart = firstTrackedMes <= targetMes72h ? firstTrackedMes : targetMes72h;
+
+    const ytdRes = await getIndicadoresCertificados72h({
+      fechaFrom: `${rangeStart}-01`,
+      fechaTo: `${targetMes72h}-${String(lastDay).padStart(2, "0")}`,
+      empresaId: activeFilters?.empresaId || undefined,
+      facilitadorId: activeFilters?.facilitadorId || undefined,
+      estadoId: activeFilters?.estadoId || undefined,
+    });
+
+    const rows = ytdRes?.data?.rows ?? [];
+    const byMonth = new Map<string, IndicadorOsiRow[]>();
+    for (const r of rows) {
+      if (!r.fechaEjecucion) continue;
+      const mesKey = r.fechaEjecucion.slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(mesKey)) continue;
+      const list = byMonth.get(mesKey) ?? [];
+      list.push(r);
+      byMonth.set(mesKey, list);
+    }
+
+    const monthly: Record<string, number | null> = {};
+    for (const [mesKey, monthRows] of byMonth.entries()) {
+      monthly[mesKey] = compute72hFromRows(monthRows).aggregates.pctCumplimiento;
+    }
+
+    const useInitial = targetMes72h === initialMes && !!initialAggregates72h;
+    const targetAgg = useInitial
+      ? initialAggregates72h!
+      : compute72hFromRows(byMonth.get(targetMes72h) ?? []).aggregates;
+
+    monthly[targetMes72h] = targetAgg.pctCumplimiento;
+    const result = { aggregates: targetAgg, monthly };
+    ytdCacheRef.current.set(cacheKey, result);
+    return result;
+  };
+
+  const handleViewPdf = async () => {
+    const pdfWindow = window.open("", "_blank");
     try {
       setIsPdfLoading(true);
-      const { pdf } = await import("@react-pdf/renderer");
-      const { default: IndicadorCalidadPdfDocument } = await import(
-        "@/lib/indicador-calidad-pdf-document"
-      );
+      const [{ pdf }, { default: IndicadorCalidadPdfDocument }, { aggregates, monthly }] =
+        await Promise.all([
+          import("@react-pdf/renderer"),
+          import("@/lib/indicador-calidad-pdf-document"),
+          fetch72hForPdf(),
+        ]);
 
       const blob = await pdf(
         <IndicadorCalidadPdfDocument
@@ -203,43 +259,26 @@ export default function ExportIndicadoresModal({
           selectedMes={selectedMes}
           mesHasta={mesHasta}
           selectedMesLabel={selectedMesLabel}
-          metaPorcentaje={metaPorcentaje}
+          metaPorcentaje={META_PORCENTAJE}
           observaciones={observaciones}
-          aggregates72h={aggregates72h}
+          aggregates72h={aggregates}
+          monthlyCompliance72h={monthly}
         />
       ).toBlob();
 
       const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `Indicador_de_calidad_${data.year}_${selectedMesLabel.replace(/\s+/g, "_")}.pdf`;
-      link.click();
-      URL.revokeObjectURL(url);
+      if (pdfWindow) {
+        pdfWindow.location.href = url;
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
+      if (pdfWindow) pdfWindow.close();
       console.error("Error generating PDF:", err);
       alert("Ocurrió un error al generar el PDF. Por favor reintente.");
     } finally {
       setIsPdfLoading(false);
-    }
-  };
-
-  const handleDownloadXlsx = () => {
-    try {
-      setIsXlsxLoading(true);
-      exportIndicadoresToExcel({
-        data,
-        selectedMes,
-        mesHasta,
-        selectedMesLabel,
-        metaPorcentaje,
-        observaciones,
-        aggregates72h,
-      });
-    } catch (err) {
-      console.error("Error exporting to Excel:", err);
-      alert("Ocurrió un error al generar el archivo Excel.");
-    } finally {
-      setIsXlsxLoading(false);
     }
   };
 
@@ -324,88 +363,6 @@ export default function ExportIndicadoresModal({
                   ))}
               </select>
             </div>
-
-            <div>
-              <label className="block font-semibold text-gray-700 mb-1.5">
-                <span className="flex items-center gap-1.5">
-                  <Percent className="w-3.5 h-3.5 text-gray-400" />
-                  Meta Calidad (%)
-                </span>
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={metaPorcentaje}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (raw === "") return;
-                  setMetaPorcentaje(clampMeta(Number(raw)));
-                }}
-                className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500"
-              />
-              <p className="text-[11px] text-gray-400 mt-1">
-                Rango 1–100%. Define el umbral de cumplimiento y la brecha en el PDF/Excel.
-              </p>
-            </div>
-          </div>
-
-          {/* Quick Preview Card */}
-          <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200/80 space-y-2.5 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-gray-500 font-medium">Gestión Mensual de OSIs:</div>
-                <div className="font-bold text-gray-900 mt-0.5 text-sm">
-                  {selectedMesLabel} · {mesData.osisRecibidas} Recibidas · {mesData.osisEjecutadasMes} Ejecutadas · {mesData.osisArrastradas} Arrastradas · {mesData.osisPendientesProximosMeses} Pend. próx. meses
-                </div>
-              </div>
-              {(() => {
-                const base = mesData.osisEjecutadasMes + mesData.osisPendientesProximosMeses;
-                const pct = base > 0 ? Math.round((mesData.osisEjecutadasMes / base) * 100) : 0;
-                const meetsGoal = pct >= metaPorcentaje;
-                const diff = pct - metaPorcentaje;
-                return (
-                  <div className="text-right shrink-0">
-                    <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${
-                        meetsGoal
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      {pct}% vs Meta {metaPorcentaje}% ({diff >= 0 ? `+${diff}%` : `${diff}%`})
-                    </span>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {aggregates72h && (
-              <div className="pt-2 border-t border-gray-200/70 flex items-center justify-between text-[11px]">
-                <span className="text-gray-500">
-                  Indicador de 3 días ({mes72hLabel}):
-                  <strong className="text-gray-800 ml-1">
-                    {aggregates72h.dentro72} de {aggregates72h.totalEvaluadas} a tiempo
-                  </strong>
-                  {aggregates72h.avgDias != null && (
-                    <span className="text-gray-400 ml-1">
-                      (promedio {aggregates72h.avgDias} d. hábiles)
-                    </span>
-                  )}
-                </span>
-                <span
-                  className={`font-bold px-2 py-0.5 rounded text-[10px] ${
-                    (aggregates72h.pctCumplimiento ?? 0) >= metaPorcentaje
-                      ? "bg-green-100 text-green-800"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {aggregates72h.pctCumplimiento != null
-                    ? `${aggregates72h.pctCumplimiento}% en 3 días`
-                    : "Sin evaluar"}
-                </span>
-              </div>
-            )}
           </div>
 
           {/* Observaciones Input with AI / Smart Auto-Draft */}
@@ -432,7 +389,7 @@ export default function ExportIndicadoresModal({
               className="w-full p-3 rounded-lg border border-gray-200 bg-white text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 placeholder:text-gray-400"
             />
             <p className="text-[11px] text-gray-400 mt-1">
-              Este texto se incluirá en el cuadro de OBSERVACIONES del documento PDF y Excel.
+              Este texto se incluirá en el cuadro de OBSERVACIONES del documento PDF.
             </p>
           </div>
         </div>
@@ -446,33 +403,18 @@ export default function ExportIndicadoresModal({
             Cancelar
           </button>
 
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={handleDownloadXlsx}
-              disabled={isXlsxLoading || loading72h}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition-colors shadow-sm text-xs disabled:opacity-50"
-            >
-              {isXlsxLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4" />
-              )}
-              <span>Descargar Excel</span>
-            </button>
-
-            <button
-              onClick={handleDownloadPdf}
-              disabled={isPdfLoading || loading72h}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-700 transition-colors shadow-sm text-xs disabled:opacity-50"
-            >
-              {isPdfLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <FileText className="w-4 h-4" />
-              )}
-              <span>Descargar PDF</span>
-            </button>
-          </div>
+          <button
+            onClick={handleViewPdf}
+            disabled={isPdfLoading}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 text-white font-semibold hover:bg-sky-700 transition-colors shadow-sm text-xs disabled:opacity-50"
+          >
+            {isPdfLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Eye className="w-4 h-4" />
+            )}
+            <span>Ver PDF</span>
+          </button>
         </div>
       </div>
     </div>

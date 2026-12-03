@@ -312,13 +312,13 @@ export default function FilterBar({
           </button>
         )}
 
-        {/* Exportar Indicador de calidad button */}
+        {/* Ver Indicador de calidad button */}
         {activeTab === "gestion" && onOpenExport && (
           <button
             type="button"
             onClick={onOpenExport}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-50 border border-sky-200 text-sky-700 hover:bg-sky-100 hover:border-sky-300 transition-colors shadow-sm ml-auto"
-            title="Exportar Indicador de calidad (PDF / XLSX)"
+            title="Ver Indicador de calidad (PDF)"
           >
             <FileDown className="w-3.5 h-3.5 text-sky-600" />
             <span>Indicador de calidad</span>

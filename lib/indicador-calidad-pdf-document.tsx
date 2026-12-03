@@ -1,6 +1,18 @@
-import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import {
+  Document,
+  Page,
+  View,
+  Text,
+  Image,
+  StyleSheet,
+  Svg,
+  Line,
+  Polyline,
+  Circle,
+  Text as SvgText,
+} from "@react-pdf/renderer";
 import type { GestionMensualResponse, GestionMesIndicadores, IndicadoresAggregates } from "@/types";
-import { trackedMonthIndicesForYear } from "@/lib/indicadores-cutoff";
+import { INDICADORES_START_MES, isMesTracked, trackedMonthIndicesForYear } from "@/lib/indicadores-cutoff";
 import { sumMeses } from "@/lib/indicadores-range";
 
 interface Props {
@@ -11,44 +23,44 @@ interface Props {
   metaPorcentaje?: number;
   observaciones?: string;
   aggregates72h?: IndicadoresAggregates | null;
+  monthlyCompliance72h?: Record<string, number | null>;
   generatedBy?: string;
 }
 
 const styles = StyleSheet.create({
   page: {
-    paddingTop: 24,
-    paddingBottom: 60,
+    paddingTop: 18,
+    paddingBottom: 42,
     paddingHorizontal: 24,
-    fontSize: 7,
+    fontSize: 8.5,
     fontFamily: "Helvetica",
     color: "#1e293b",
     backgroundColor: "#ffffff",
   },
-  headerTable: {
+  headerRow: {
     flexDirection: "row",
-    borderWidth: 1,
-    borderColor: "#0f172a",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 6,
     marginBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#cbd5e1",
   },
   headerLogoCell: {
-    width: "30%",
-    padding: 6,
+    width: "26%",
     justifyContent: "center",
-    alignItems: "center",
-    borderRightWidth: 1,
-    borderColor: "#0f172a",
+    alignItems: "flex-start",
   },
   logoImage: {
-    width: 105,
+    width: 96,
   },
   headerTitleCell: {
-    width: "70%",
-    padding: 6,
+    width: "48%",
     justifyContent: "center",
     alignItems: "center",
   },
   docTitle: {
-    fontSize: 12,
+    fontSize: 13.5,
     fontFamily: "Helvetica-Bold",
     color: "#0f172a",
     textAlign: "center",
@@ -58,7 +70,18 @@ const styles = StyleSheet.create({
     fontFamily: "Helvetica-Bold",
     color: "#0369a1",
     textAlign: "center",
-    marginTop: 3,
+    marginTop: 2,
+  },
+  headerMetaCell: {
+    width: "26%",
+    alignItems: "flex-end",
+    justifyContent: "center",
+  },
+  headerMetaText: {
+    fontSize: 7.5,
+    color: "#0f172a",
+    textAlign: "right",
+    lineHeight: 1.35,
   },
   scopeBox: {
     borderWidth: 1,
@@ -78,10 +101,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     backgroundColor: "#0369a1",
     color: "#ffffff",
-    paddingVertical: 3,
+    paddingVertical: 3.5,
     paddingHorizontal: 8,
     fontFamily: "Helvetica-Bold",
-    fontSize: 7.5,
+    fontSize: 8.5,
     marginBottom: 6,
     borderRadius: 2,
   },
@@ -89,12 +112,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#f1f5f9",
     borderWidth: 1,
     borderColor: "#0f172a",
-    paddingVertical: 2.5,
+    paddingVertical: 3,
     alignItems: "center",
     marginBottom: 0,
   },
   sectionTitle: {
-    fontSize: 7.5,
+    fontSize: 8.5,
     fontFamily: "Helvetica-Bold",
     color: "#0f172a",
     textTransform: "uppercase",
@@ -125,17 +148,17 @@ const styles = StyleSheet.create({
   thSuper: {
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    paddingVertical: 2,
+    paddingVertical: 2.5,
     fontFamily: "Helvetica-Bold",
-    fontSize: 6.5,
+    fontSize: 7.5,
     textAlign: "center",
   },
   thSub: {
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
+    padding: 3,
     fontFamily: "Helvetica-Bold",
-    fontSize: 5.5,
+    fontSize: 7,
     textAlign: "center",
     backgroundColor: "#f1f5f9",
     justifyContent: "center",
@@ -144,8 +167,8 @@ const styles = StyleSheet.create({
     width: "12%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 6,
+    padding: 3,
+    fontSize: 7.5,
     fontFamily: "Helvetica-Bold",
     textAlign: "left",
   },
@@ -153,16 +176,16 @@ const styles = StyleSheet.create({
     width: "11%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 6,
+    padding: 3,
+    fontSize: 7.5,
     textAlign: "center",
   },
   tdTotalMes: {
     width: "12%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 6.5,
+    padding: 3,
+    fontSize: 8,
     fontFamily: "Helvetica-Bold",
     textAlign: "left",
   },
@@ -170,8 +193,8 @@ const styles = StyleSheet.create({
     width: "11%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 6.5,
+    padding: 3,
+    fontSize: 8,
     fontFamily: "Helvetica-Bold",
     textAlign: "center",
   },
@@ -184,53 +207,53 @@ const styles = StyleSheet.create({
     width: "14%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 6,
+    padding: 3,
+    fontSize: 7.5,
     fontFamily: "Helvetica-Bold",
   },
   td2Pct: {
     width: "16.5%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 6,
+    padding: 3,
+    fontSize: 7.5,
     textAlign: "center",
   },
   td2Meta: {
     width: "20%",
     borderRightWidth: 1,
     borderColor: "#0f172a",
-    padding: 2,
-    fontSize: 5.8,
+    padding: 3,
+    fontSize: 7.5,
     fontFamily: "Helvetica-Bold",
     textAlign: "center",
   },
   obsBox: {
     borderWidth: 1,
     borderColor: "#0f172a",
-    marginBottom: 8,
+    marginBottom: 6,
   },
   obsHeader: {
     backgroundColor: "#f1f5f9",
     borderBottomWidth: 1,
     borderColor: "#0f172a",
-    paddingVertical: 2.5,
+    paddingVertical: 3,
     paddingHorizontal: 4,
-    fontSize: 7,
+    fontSize: 8.5,
     fontFamily: "Helvetica-Bold",
     textAlign: "center",
     color: "#0f172a",
   },
   obsContent: {
     padding: 5,
-    fontSize: 6.5,
+    fontSize: 8,
     color: "#1e293b",
     lineHeight: 1.35,
-    minHeight: 38,
+    minHeight: 34,
   },
   summaryPillsRow: {
     flexDirection: "row",
-    gap: 6,
+    gap: 8,
     marginBottom: 6,
   },
   summaryPill: {
@@ -238,61 +261,101 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#cbd5e1",
     borderRadius: 3,
-    padding: 4,
+    padding: 5,
     backgroundColor: "#f8fafc",
     alignItems: "center",
   },
   summaryPillLabel: {
-    fontSize: 5.5,
+    fontSize: 7,
     color: "#64748b",
-    marginBottom: 1,
+    marginBottom: 1.5,
     textTransform: "uppercase",
   },
   summaryPillValue: {
-    fontSize: 9,
+    fontSize: 11,
     fontFamily: "Helvetica-Bold",
     color: "#0f172a",
   },
   summaryPillSub: {
-    fontSize: 5,
+    fontSize: 6.5,
     color: "#0284c7",
-    marginTop: 1,
+    marginTop: 1.5,
   },
   cumplimiento72Box: {
     flexDirection: "row",
     borderWidth: 1,
     borderColor: "#0f172a",
     backgroundColor: "#f8fafc",
-    marginBottom: 6,
+    marginBottom: 5,
   },
   cumplimiento72Col: {
     flex: 1,
     borderRightWidth: 1,
     borderColor: "#cbd5e1",
-    paddingVertical: 3,
-    paddingHorizontal: 2,
+    paddingVertical: 4,
+    paddingHorizontal: 3,
     alignItems: "center",
     justifyContent: "center",
   },
   cumplimiento72Label: {
-    fontSize: 5,
+    fontSize: 6.5,
     fontFamily: "Helvetica-Bold",
     color: "#64748b",
-    marginBottom: 1,
+    marginBottom: 1.5,
     textAlign: "center",
   },
   cumplimiento72Val: {
-    fontSize: 7,
+    fontSize: 8.5,
     fontFamily: "Helvetica-Bold",
     color: "#0f172a",
     textAlign: "center",
   },
-  footerImage: {
+  chartBox: {
+    borderWidth: 1,
+    borderColor: "#0f172a",
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    marginBottom: 6,
+    backgroundColor: "#ffffff",
+  },
+  chartTitle: {
+    fontSize: 8.5,
+    fontFamily: "Helvetica-Bold",
+    color: "#334155",
+    textAlign: "center",
+    marginBottom: 2,
+  },
+  chartLegendRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 16,
+    marginTop: 2,
+  },
+  chartLegendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  chartLegendLine: {
+    width: 14,
+    height: 2,
+  },
+  chartLegendText: {
+    fontSize: 7,
+    fontFamily: "Helvetica-Bold",
+    color: "#475569",
+  },
+  footer: {
     position: "absolute",
     bottom: 12,
     left: 24,
     right: 24,
-    height: 40,
+    alignItems: "center",
+  },
+  footerImage: {
+    width: "100%",
+    height: "auto",
   },
 });
 
@@ -300,6 +363,164 @@ const MESES_NOMBRES = [
   "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
   "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE",
 ];
+
+function formatFullMesYear(mesKey: string | undefined, fallback: string): string {
+  if (mesKey) {
+    const [y, m] = mesKey.split("-");
+    const idx = parseInt(m, 10) - 1;
+    if (y && MESES_NOMBRES[idx]) {
+      return `${MESES_NOMBRES[idx]} ${y}`;
+    }
+  }
+  return fallback.toUpperCase();
+}
+
+function ComplianceLineChart({
+  year,
+  rangeTo,
+  metaPorcentaje,
+  monthlyCompliance72h,
+  fallbackCurrentPct,
+}: {
+  year: number;
+  rangeTo: string;
+  metaPorcentaje: number;
+  monthlyCompliance72h?: Record<string, number | null>;
+  fallbackCurrentPct: number | null;
+}) {
+  const svgW = 528;
+  const svgH = 120;
+  const padL = 28;
+  const padR = 14;
+  const padT = 8;
+  const padB = 18;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+
+  const yForPct = (pct: number) => {
+    const clamped = Math.max(0, Math.min(100, pct));
+    return padT + plotH * (1 - clamped / 100);
+  };
+
+  const xForIdx = (idx: number) => padL + (plotW * idx) / 11;
+
+  const yTicks = [0, 20, 40, 60, 80, 100];
+  const metaY = yForPct(metaPorcentaje);
+  const metaPoints = MESES_NOMBRES.map((_, idx) => `${xForIdx(idx).toFixed(1)},${metaY.toFixed(1)}`).join(" ");
+
+  const complianceCoords: { x: number; y: number; pct: number; idx: number }[] = [];
+  for (let idx = 0; idx < 12; idx++) {
+    const mesKey = `${year}-${String(idx + 1).padStart(2, "0")}`;
+    if (mesKey > rangeTo) break;
+
+    let pct: number | null = null;
+    if (mesKey < INDICADORES_START_MES) {
+      pct = 0;
+    } else if (monthlyCompliance72h && mesKey in monthlyCompliance72h) {
+      pct = monthlyCompliance72h[mesKey];
+    } else if (mesKey === rangeTo) {
+      pct = fallbackCurrentPct;
+    }
+
+    if (pct != null && Number.isFinite(pct)) {
+      complianceCoords.push({
+        x: xForIdx(idx),
+        y: yForPct(pct),
+        pct,
+        idx,
+      });
+    }
+  }
+
+  const compliancePoints = complianceCoords
+    .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
+
+  return (
+    <>
+      <View style={styles.sectionTitleBox} wrap={false}>
+        <Text style={styles.sectionTitle}>Gráfico</Text>
+      </View>
+      <View style={styles.chartBox} wrap={false}>
+        <Text style={styles.chartTitle}>% DE CUMPLIMIENTO DEL TIEMPO DE ENTREGA</Text>
+        <Svg width={svgW} height={svgH} viewBox={`0 0 ${svgW} ${svgH}`}>
+          {yTicks.map((tick) => {
+            const y = yForPct(tick);
+            return (
+              <Line
+                key={`grid-${tick}`}
+                x1={padL}
+                y1={y}
+                x2={svgW - padR}
+                y2={y}
+                stroke="#e2e8f0"
+                strokeWidth={0.7}
+              />
+            );
+          })}
+          {yTicks.map((tick) => {
+            const y = yForPct(tick);
+            return (
+              <SvgText
+                key={`ylabel-${tick}`}
+                x={padL - 4}
+                y={y + 2}
+                textAnchor="end"
+                style={{ fontSize: 6.5, fill: "#64748b" }}
+              >
+                {`${tick}%`}
+              </SvgText>
+            );
+          })}
+          {MESES_NOMBRES.map((nombre, idx) => (
+            <SvgText
+              key={`xlabel-${nombre}`}
+              x={xForIdx(idx)}
+              y={svgH - 4}
+              textAnchor="middle"
+              style={{ fontSize: 5.8, fill: "#475569" }}
+            >
+              {nombre}
+            </SvgText>
+          ))}
+          <Polyline
+            points={metaPoints}
+            fill="none"
+            stroke="#2563eb"
+            strokeWidth={1.6}
+          />
+          {complianceCoords.length > 1 && (
+            <Polyline
+              points={compliancePoints}
+              fill="none"
+              stroke="#f97316"
+              strokeWidth={1.8}
+            />
+          )}
+          {complianceCoords.map((p) => (
+            <Circle
+              key={`pt-${p.idx}`}
+              cx={p.x}
+              cy={p.y}
+              r={2}
+              fill="#f97316"
+            />
+          ))}
+        </Svg>
+        <View style={styles.chartLegendRow}>
+          <View style={styles.chartLegendItem}>
+            <View style={[styles.chartLegendLine, { backgroundColor: "#2563eb" }]} />
+            <Text style={styles.chartLegendText}>META ({metaPorcentaje}%)</Text>
+          </View>
+          <View style={styles.chartLegendItem}>
+            <View style={[styles.chartLegendLine, { backgroundColor: "#f97316" }]} />
+            <Text style={styles.chartLegendText}>% CUMPLIMIENTO</Text>
+          </View>
+        </View>
+      </View>
+    </>
+  );
+}
 
 export default function IndicadorCalidadPdfDocument({
   data,
@@ -309,6 +530,7 @@ export default function IndicadorCalidadPdfDocument({
   metaPorcentaje = 85,
   observaciones,
   aggregates72h,
+  monthlyCompliance72h,
   generatedBy,
 }: Props) {
   // Only include tracked months (e.g. Agosto to Diciembre for 2026; Ene-Jul are omitted)
@@ -387,83 +609,78 @@ export default function IndicadorCalidadPdfDocument({
   return (
     <Document title={`Indicador_de_calidad_${data.year}`}>
       <Page size="LETTER" style={styles.page}>
-        {/* Header Table: Logo and Middle Title Section Only */}
-        <View style={styles.headerTable}>
+        {/* Header Row matching FI-CAP-001 */}
+        <View style={styles.headerRow} fixed>
           <View style={styles.headerLogoCell}>
             <Image style={styles.logoImage} src="/pdf/sha-logo.png" />
           </View>
           <View style={styles.headerTitleCell}>
-            <Text style={styles.docTitle}>INDICADOR DE CALIDAD</Text>
-            <Text style={styles.docScopeTitle}>
-              PLANIFICACIÓN Y EJECUCIÓN DE CAPACITACIÓN
-            </Text>
+            <Text style={styles.docTitle}>FICHA DE INDICADOR</Text>
           </View>
-        </View>
-
-        {/* Scope Text */}
-        <View style={styles.scopeBox}>
-          <Text style={styles.scopeText}>
-            Cumplir con la planificación y ejecución de los Cursos de Capacitación que serán impartidos por SHA DE VENEZUELA, C.A., apegándose a las leyes, reglamentos, normas nacionales y estándares internacionales vigentes.
-          </Text>
+          <View style={styles.headerMetaCell}>
+            <Text style={styles.headerMetaText}>CÓDIGO FI-CAP-001</Text>
+            <Text style={styles.headerMetaText}>FECHA 09/06/2026</Text>
+            <Text style={styles.headerMetaText}>REVISIÓN 00</Text>
+            <Text
+              style={styles.headerMetaText}
+              render={({ pageNumber, totalPages }) => `PÁGINA ${pageNumber} de ${totalPages}`}
+            />
+          </View>
         </View>
 
         {/* Status Bar */}
         <View style={styles.statusBar}>
-          <Text>{fullMonths.length > 1 ? "PERIODO" : "MES"}: {selectedMesLabel.toUpperCase()}</Text>
+          <Text>
+            {fullMonths.length > 1
+              ? `PERIODO: ${formatFullMesYear(fullMonths[0].mes, selectedMesLabel)} - ${formatFullMesYear(fullMonths[fullMonths.length - 1].mes, selectedMesLabel)}`
+              : `MES: ${formatFullMesYear(fullMonths[0]?.mes, selectedMesLabel)}`}
+          </Text>
           <Text>AÑO: {data.year}</Text>
           <Text>META: {metaPorcentaje}%</Text>
         </View>
 
-        {/* KPI Mini Summary Cards for the active period */}
-        <View style={styles.summaryPillsRow}>
-          <View style={styles.summaryPill}>
-            <Text style={styles.summaryPillLabel}>% Cursos Ejecutados</Text>
-            <Text
-              style={[
-                styles.summaryPillValue,
-                { color: pctRealizadas >= metaPorcentaje ? "#15803d" : "#b91c1c" },
-              ]}
-            >
-              {pctRealizadas}%
-            </Text>
-            <Text style={styles.summaryPillSub}>
-              {mesData.osisEjecutadasMes} de {baseCursosMes} OSIs activas
-            </Text>
-          </View>
+        {/* KPI Mini Summary Cards (first 2 cards only) */}
+        {(() => {
+          const lastMonth = fullMonths[fullMonths.length - 1];
+          const cierreLabel = formatFullMesYear(
+            lastMonth?.mes,
+            lastMonth?.label || selectedMesLabel
+          );
+          return (
+            <View style={styles.summaryPillsRow}>
+              <View style={styles.summaryPill}>
+                <Text style={styles.summaryPillLabel}>% Cursos Ejecutados</Text>
+                <Text
+                  style={[
+                    styles.summaryPillValue,
+                    { color: pctRealizadas >= metaPorcentaje ? "#15803d" : "#b91c1c" },
+                  ]}
+                >
+                  {pctRealizadas}%
+                </Text>
+                <Text style={styles.summaryPillSub}>
+                  {`${mesData.osisEjecutadasMes} culminadas en el período (de ${baseCursosMes} en gestión)`}
+                </Text>
+                <Text style={{ fontSize: 5.8, color: "#64748b", marginTop: 1, textAlign: "center" }}>
+                  {`Base: ${mesData.osisEjecutadasMes} culminadas + ${mesData.osisPendientesProximosMeses} abiertas al cierre de ${cierreLabel}`}
+                </Text>
+              </View>
 
-          <View style={styles.summaryPill}>
-            <Text style={styles.summaryPillLabel}>% Cursos Pendientes</Text>
-            <Text style={[styles.summaryPillValue, { color: pctPendientes > 0 ? "#b45309" : "#15803d" }]}>
-              {pctPendientes}%
-            </Text>
-            <Text style={styles.summaryPillSub}>
-              {mesData.osisPendientesProximosMeses} pend. próx. meses · {mesData.osisArrastradas} arrastradas
-            </Text>
-          </View>
-
-          <View style={styles.summaryPill}>
-            <Text style={styles.summaryPillLabel}>% Part. Certificados / Estimados</Text>
-            <Text
-              style={[
-                styles.summaryPillValue,
-                { color: pctAsistidos >= metaPorcentaje ? "#15803d" : "#b91c1c" },
-              ]}
-            >
-              {pctAsistidos}%
-            </Text>
-            <Text style={styles.summaryPillSub}>
-              {mesData.participantesLista} de {mesData.participantesPlanificados} part.
-            </Text>
-          </View>
-
-          <View style={styles.summaryPill}>
-            <Text style={styles.summaryPillLabel}>Documentos de los cursos ejecutados</Text>
-            <Text style={styles.summaryPillValue}>{mesData.participantesLista + mesData.pvc}</Text>
-            <Text style={styles.summaryPillSub}>
-              {mesData.participantesLista} Cert. / {mesData.pvc} Carnets
-            </Text>
-          </View>
-        </View>
+              <View style={styles.summaryPill}>
+                <Text style={styles.summaryPillLabel}>% Cursos Pendientes</Text>
+                <Text style={[styles.summaryPillValue, { color: pctPendientes > 0 ? "#b45309" : "#15803d" }]}>
+                  {pctPendientes}%
+                </Text>
+                <Text style={styles.summaryPillSub}>
+                  {`${mesData.osisPendientesProximosMeses} abiertas al cierre de ${cierreLabel}`}
+                </Text>
+                <Text style={{ fontSize: 5.8, color: "#64748b", marginTop: 1, textAlign: "center" }}>
+                  Incluye vencidas, en curso y planificadas a futuro
+                </Text>
+              </View>
+            </View>
+          );
+        })()}
 
         {/* Table 1: FACTORES A CONSIDERAR */}
         <View style={styles.sectionTitleBox}>
@@ -471,44 +688,22 @@ export default function IndicadorCalidadPdfDocument({
         </View>
 
         <View style={styles.table}>
-          {/* Super-Header */}
-          <View style={styles.tableRow}>
-            <View style={[styles.thSuper, { width: "12%", backgroundColor: "#e2e8f0" }]}>
-              <Text>MES</Text>
-            </View>
-            <View style={[styles.thSuper, { width: "52%", backgroundColor: "#fef3c7", color: "#92400e" }]}>
-              <Text>GESTIÓN DE OSIS (FLUJO MENSUAL)</Text>
-            </View>
-            <View style={[styles.thSuper, { width: "36%", backgroundColor: "#e0f2fe", color: "#0369a1" }]}>
-              <Text>PARTICIPANTES (CURSOS EJECUTADOS EN EL MES)</Text>
-            </View>
-          </View>
-
           {/* Sub-Header */}
           <View style={styles.tableRow}>
-            <View style={[styles.thSub, { width: "12%" }]}>
+            <View style={[styles.thSub, { width: "20%" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "13%" }]}>
+            <View style={[styles.thSub, { width: "20%" }]}>
               <Text>RECIBIDAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "13%" }]}>
+            <View style={[styles.thSub, { width: "20%" }]}>
               <Text>EJECUTADAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "13%" }]}>
-              <Text>ARRASTRADAS</Text>
+            <View style={[styles.thSub, { width: "20%" }]}>
+              <Text>PENDIENTE DEL MES ANTERIOR</Text>
             </View>
-            <View style={[styles.thSub, { width: "13%" }]}>
+            <View style={[styles.thSub, { width: "20%" }]}>
               <Text>PEND. PRÓX. MES</Text>
-            </View>
-            <View style={[styles.thSub, { width: "12%" }]}>
-              <Text>PART. ESTIM.</Text>
-            </View>
-            <View style={[styles.thSub, { width: "12%" }]}>
-              <Text>PART. CERTIF.</Text>
-            </View>
-            <View style={[styles.thSub, { width: "12%" }]}>
-              <Text>CARNETS PVC</Text>
             </View>
           </View>
 
@@ -522,59 +717,100 @@ export default function IndicadorCalidadPdfDocument({
                 key={m.mes}
                 style={isSelected ? styles.tableRowHighlighted : styles.tableRow}
               >
-                <Text style={[styles.tdMes, { width: "12%" }]}>{nombreMes}</Text>
-                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisRecibidas || 0}</Text>
-                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisEjecutadasMes || 0}</Text>
-                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisArrastradas || 0}</Text>
-                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisPendientesProximosMeses || 0}</Text>
-                <Text style={[styles.tdNum, { width: "12%" }]}>{m.participantesPlanificados || 0}</Text>
-                <Text style={[styles.tdNum, { width: "12%" }]}>{m.participantesLista || 0}</Text>
-                <Text style={[styles.tdNum, { width: "12%" }]}>{m.pvc || 0}</Text>
+                <Text style={[styles.tdMes, { width: "20%" }]}>{nombreMes}</Text>
+                <Text style={[styles.tdNum, { width: "20%" }]}>{m.osisRecibidas || 0}</Text>
+                <Text style={[styles.tdNum, { width: "20%" }]}>{m.osisEjecutadasMes || 0}</Text>
+                <Text style={[styles.tdNum, { width: "20%" }]}>{m.osisArrastradas || 0}</Text>
+                <Text style={[styles.tdNum, { width: "20%" }]}>{m.osisPendientesProximosMeses || 0}</Text>
               </View>
             );
           })}
 
           {/* TOTAL Row */}
           <View style={styles.tableRowTotal}>
-            <Text style={[styles.tdTotalMes, { width: "12%" }]}>TOTAL</Text>
-            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisRecibidas}</Text>
-            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisEjecutadasMes}</Text>
-            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisArrastradas}</Text>
-            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisPendientesProximosMeses}</Text>
-            <Text style={[styles.tdTotalNum, { width: "12%" }]}>{total.participantesPlanificados}</Text>
-            <Text style={[styles.tdTotalNum, { width: "12%" }]}>{total.participantesLista}</Text>
-            <Text style={[styles.tdTotalNum, { width: "12%" }]}>{total.pvc}</Text>
+            <Text style={[styles.tdTotalMes, { width: "20%" }]}>TOTAL</Text>
+            <Text style={[styles.tdTotalNum, { width: "20%" }]}>{total.osisRecibidas}</Text>
+            <Text style={[styles.tdTotalNum, { width: "20%" }]}>{total.osisEjecutadasMes}</Text>
+            <Text style={[styles.tdTotalNum, { width: "20%" }]}>{total.osisArrastradas}</Text>
+            <Text style={[styles.tdTotalNum, { width: "20%" }]}>{total.osisPendientesProximosMeses}</Text>
           </View>
         </View>
-        <Text style={{ fontSize: 5.5, color: "#475569", marginTop: 2, marginBottom: 6, lineHeight: 1.3 }}>
-          Recibidas: por fecha de emisión de la OSI. Ejecutadas: todas las OSIs culminadas en el mes
-          (incluye arrastradas). Arrastradas: planificadas en meses anteriores y pendientes al iniciar el mes
-          (el total anual muestra OSIs únicas arrastradas). Pend. Próx. Mes: OSIs abiertas al cierre del mes
-          (el total refleja el cierre del último mes). Participantes estimados, certificados y carnets PVC
-          corresponden a las OSIs ejecutadas en el mes.
-        </Text>
+        {(() => {
+          if (fullMonths.length === 0) return null;
+          const m = fullMonths[fullMonths.length - 1];
+          const execItems = data.metricOsis?.[`ejecutadasMes_${m.mes}`];
+          const pendItems = data.metricOsis?.[`pendientesProximosMeses_${m.mes}`];
+          if (!execItems && !pendItems) return null;
 
-        {/* Table 2: PLANIFICACIÓN Y EJECUCIÓN (Porcentajes) */}
+          const parts: string[] = [];
+          if (execItems && execItems.length > 0) {
+            const delMes = execItems.filter((x) => x.fechaEmision?.slice(0, 7) === m.mes).length;
+            const anteriores = execItems.length - delMes;
+            parts.push(
+              `De las ${m.osisEjecutadasMes} ejecutadas: ${delMes} fueron emitidas en el mes y ${anteriores} venían de meses anteriores.`
+            );
+          }
+          if (pendItems && pendItems.length > 0) {
+            const futuras = pendItems.filter(
+              (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes
+            ).length;
+            const sinFecha = pendItems.filter((x) => !x.fechaPlanificada).length;
+            const arrastradasSig = pendItems.filter((x) => {
+              const mp = x.fechaPlanificada?.slice(0, 7);
+              return !!mp && isMesTracked(mp) && mp <= m.mes;
+            }).length;
+            const prevUntracked = pendItems.length - futuras - sinFecha - arrastradasSig;
+            const pendDetails = [
+              `${arrastradasSig} pasan como pendiente del mes anterior al mes siguiente`,
+              `${futuras} están planificadas para meses posteriores`,
+              `${sinFecha} no tienen fecha planificada`,
+            ];
+            if (prevUntracked > 0) {
+              pendDetails.push(`${prevUntracked} provienen de meses previos al seguimiento`);
+            }
+            parts.push(
+              `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${pendDetails.join(", ")}.`
+            );
+          }
+          if (parts.length === 0) return null;
+          return (
+            <View
+              style={{
+                borderWidth: 1,
+                borderColor: "#cbd5e1",
+                backgroundColor: "#f8fafc",
+                padding: 4,
+                marginTop: -2,
+                marginBottom: 6,
+                borderRadius: 2,
+              }}
+            >
+              <Text style={{ fontSize: 6.8, color: "#0369a1", fontFamily: "Helvetica-Bold", lineHeight: 1.35 }}>
+                {`Desglose ${formatFullMesYear(m.mes, m.label)}: ${parts.join(" ")}`}
+              </Text>
+            </View>
+          );
+        })()}
+
+        {/* Table 2: PLANIFICACIÓN */}
         <View style={styles.sectionTitleBox}>
-          <Text style={styles.sectionTitle}>Planificación y Ejecución de Cursos (% vs Meta {metaPorcentaje}%)</Text>
+          <Text style={styles.sectionTitle}>Planificación</Text>
         </View>
 
         <View style={styles.table}>
+          {/* Sub-Header */}
           <View style={styles.tableRow}>
-            <View style={[styles.thSub, { width: "14%" }]}>
+            <View style={[styles.thSub, { width: "18%" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "18%" }]}>
+            <View style={[styles.thSub, { width: "27%" }]}>
               <Text>% EJECUTADAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "18%" }]}>
-              <Text>% PEND. PRÓX. MES</Text>
+            <View style={[styles.thSub, { width: "27%" }]}>
+              <Text>% PENDIENTES</Text>
             </View>
-            <View style={[styles.thSub, { width: "18%" }]}>
-              <Text>% PART. CERTIF.</Text>
-            </View>
-            <View style={[styles.thSub, { width: "32%" }]}>
-              <Text>ESTADO VS META ({metaPorcentaje}%)</Text>
+            <View style={[styles.thSub, { width: "28%" }]}>
+              <Text>{`ESTADO CURSOS (${metaPorcentaje}%)`}</Text>
             </View>
           </View>
 
@@ -589,17 +825,7 @@ export default function IndicadorCalidadPdfDocument({
                 ? Math.round((m.osisEjecutadasMes / baseCursos) * 100)
                 : 0;
 
-            const pctP =
-              baseCursos > 0
-                ? Math.round((m.osisPendientesProximosMeses / baseCursos) * 100)
-                : 0;
-
-            const pctA =
-              m.participantesPlanificados > 0
-                ? Math.round(
-                    (m.participantesLista / m.participantesPlanificados) * 100
-                  )
-                : 0;
+            const pctP = baseCursos > 0 ? 100 - pctR : 0;
 
             const diffMeta = pctR - metaPorcentaje;
             const cumpleMeta = baseCursos > 0 && pctR >= metaPorcentaje;
@@ -615,15 +841,18 @@ export default function IndicadorCalidadPdfDocument({
                 key={`p-${m.mes}`}
                 style={isSelected ? styles.tableRowHighlighted : styles.table2Row}
               >
-                <Text style={[styles.td2Mes, { width: "14%" }]}>{nombreMes}</Text>
-                <Text style={[styles.td2Pct, { width: "18%" }]}>{pctR}%</Text>
-                <Text style={[styles.td2Pct, { width: "18%" }]}>{pctP}%</Text>
-                <Text style={[styles.td2Pct, { width: "18%" }]}>{pctA}%</Text>
+                <Text style={[styles.td2Mes, { width: "18%" }]}>{nombreMes}</Text>
+                <Text style={[styles.td2Pct, { width: "27%" }]}>
+                  {baseCursos > 0 ? `${pctR}% (${m.osisEjecutadasMes}/${baseCursos})` : "—"}
+                </Text>
+                <Text style={[styles.td2Pct, { width: "27%" }]}>
+                  {baseCursos > 0 ? `${pctP}% (${m.osisPendientesProximosMeses}/${baseCursos})` : "—"}
+                </Text>
                 <Text
                   style={[
                     styles.td2Meta,
                     {
-                      width: "32%",
+                      width: "28%",
                       color:
                         baseCursos === 0
                           ? "#64748b"
@@ -640,11 +869,9 @@ export default function IndicadorCalidadPdfDocument({
           })}
         </View>
 
-        {/* Section 3: INDICADOR DE 3 DÍAS */}
+        {/* Section 3: EJECUCIÓN */}
         <View style={styles.sectionTitleBox}>
-          <Text style={styles.sectionTitle}>
-            Indicador de 3 Días — Emisión de Certificados ({(fullMonths[fullMonths.length - 1]?.label || selectedMesLabel).toUpperCase()})
-          </Text>
+          <Text style={styles.sectionTitle}>Ejecución</Text>
         </View>
 
         <View style={styles.cumplimiento72Box}>
@@ -697,6 +924,9 @@ export default function IndicadorCalidadPdfDocument({
             </Text>
           </View>
         </View>
+        <Text style={{ fontSize: 6.8, color: "#475569", marginTop: -2, marginBottom: 6, lineHeight: 1.35 }}>
+          Nota: OSIs Evaluadas agrupa las OSIs de un mismo servicio físico como 1 sola unidad (excluyendo OSIs de un mismo servicio), considera únicamente los servicios ejecutados en el mes y excluye los que aún están dentro del plazo de 3 días hábiles o sin fecha de ejecución.
+        </Text>
 
         {/* Section: OBSERVACIONES */}
         <View style={styles.obsBox}>
@@ -708,8 +938,19 @@ export default function IndicadorCalidadPdfDocument({
           </Text>
         </View>
 
+        {/* Chart: % DE CUMPLIMIENTO DEL TIEMPO DE ENTREGA */}
+        <ComplianceLineChart
+          year={data.year}
+          rangeTo={rangeTo}
+          metaPorcentaje={metaPorcentaje}
+          monthlyCompliance72h={monthlyCompliance72h}
+          fallbackCurrentPct={aggregates72h?.pctCumplimiento ?? null}
+        />
+
         {/* Document Footer (fixed at bottom) */}
-        <Image style={styles.footerImage} src="/pdf/sha-footer.png" fixed />
+        <View style={styles.footer} fixed>
+          <Image style={styles.footerImage} src="/pdf/sha-footer.png" />
+        </View>
       </Page>
     </Document>
   );

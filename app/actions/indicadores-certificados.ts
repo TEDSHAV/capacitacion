@@ -305,6 +305,7 @@ export async function getIndicadoresCertificados72h(
             .select("osi_id, category, created_at")
             .in("osi_id", chunk)
             .order("created_at", { ascending: true })
+            .order("osi_id", { ascending: true })
             .range(from, to),
         "ejecucion_osi_asistencia",
       ),
@@ -1244,68 +1245,74 @@ const getCachedIndicadoresFilterOptions = cache(
   async (): Promise<IndicadoresFilterOptions> => {
     const supabase = await createClient();
 
-    const [
-      { data: osis, error: osiErr },
-      { data: empresas, error: empErr },
-      { data: facilitadores, error: facErr },
-      { data: states, error: stateErr },
-    ] = await Promise.all([
-      supabase
-        .from("v_osi_formato_completo")
-        .select("id_osi, nro_osi, nombre_empresa, servicio, tipo_servicio")
-        .ilike("tipo_servicio", "%capacitacion%")
-        .not("nro_osi", "ilike", "%PEN-%")
-        .order("nro_osi", { ascending: false }),
-      supabase
-        .from("empresas")
-        .select("id, razon_social")
-        .eq("es_cliente", true)
-        .order("razon_social", { ascending: true }),
-      supabase
-        .from("facilitadores")
-        .select("id, nombre_apellido")
-        .order("nombre_apellido", { ascending: true }),
-      supabase
-        .from("cat_estados_venezuela")
-        .select("id, nombre_estado, capital_estado")
-        .order("nombre_estado", { ascending: true }),
+    const [osis, empresas, facilitadores, states] = await Promise.all([
+      fetchAllPages<{ id_osi: number; nro_osi: string | null; nombre_empresa: string | null; servicio: string | null }>(
+        (from, to) =>
+          supabase
+            .from("v_osi_formato_completo")
+            .select("id_osi, nro_osi, nombre_empresa, servicio, tipo_servicio")
+            .ilike("tipo_servicio", "%capacitacion%")
+            .not("nro_osi", "ilike", "%PEN-%")
+            .order("nro_osi", { ascending: false })
+            .order("id_osi", { ascending: false })
+            .range(from, to),
+        "filterOptions.v_osi_formato_completo",
+      ),
+      fetchAllPages<{ id: number; razon_social: string }>(
+        (from, to) =>
+          supabase
+            .from("empresas")
+            .select("id, razon_social")
+            .eq("es_cliente", true)
+            .order("razon_social", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        "filterOptions.empresas",
+      ),
+      fetchAllPages<{ id: number; nombre_apellido: string }>(
+        (from, to) =>
+          supabase
+            .from("facilitadores")
+            .select("id, nombre_apellido")
+            .order("nombre_apellido", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        "filterOptions.facilitadores",
+      ),
+      fetchAllPages<{ id: number | string; nombre_estado: string; capital_estado: string | null }>(
+        (from, to) =>
+          supabase
+            .from("cat_estados_venezuela")
+            .select("id, nombre_estado, capital_estado")
+            .order("nombre_estado", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        "filterOptions.cat_estados_venezuela",
+      ),
     ]);
 
-    if (osiErr) console.error("Error fetching OSI options:", osiErr);
-    if (empErr) console.error("Error fetching empresa options:", empErr);
-    if (facErr) console.error("Error fetching facilitador options:", facErr);
-    if (stateErr) console.error("Error fetching state options:", stateErr);
-
-    const osiOptions: IndicadorOsiOption[] = (osis || []).map(
-      (o: { id_osi: number; nro_osi: string | null; nombre_empresa: string | null; servicio: string | null }) => ({
-        id: o.id_osi,
-        nro_osi: o.nro_osi ?? "",
-        nombre_empresa: o.nombre_empresa ?? null,
-        servicio: o.servicio ?? null,
-      }),
-    );
+    const osiOptions: IndicadorOsiOption[] = osis.map((o) => ({
+      id: o.id_osi,
+      nro_osi: o.nro_osi ?? "",
+      nombre_empresa: o.nombre_empresa ?? null,
+      servicio: o.servicio ?? null,
+    }));
 
     return {
       osis: osiOptions,
-      empresas: (empresas || []).map(
-        (e: { id: number; razon_social: string }) => ({
-          id: e.id,
-          razon_social: e.razon_social,
-        }),
-      ),
-      facilitadores: (facilitadores || []).map(
-        (f: { id: number; nombre_apellido: string }) => ({
-          id: f.id,
-          nombre_apellido: f.nombre_apellido,
-        }),
-      ),
-      estados: (states || []).map(
-        (s: { id: number | string; nombre_estado: string; capital_estado: string | null }) => ({
-          id: Number(s.id),
-          nombre_estado: s.nombre_estado,
-          capital_estado: s.capital_estado,
-        }),
-      ),
+      empresas: empresas.map((e) => ({
+        id: e.id,
+        razon_social: e.razon_social,
+      })),
+      facilitadores: facilitadores.map((f) => ({
+        id: f.id,
+        nombre_apellido: f.nombre_apellido,
+      })),
+      estados: states.map((s) => ({
+        id: Number(s.id),
+        nombre_estado: s.nombre_estado,
+        capital_estado: s.capital_estado,
+      })),
     };
   },
 );

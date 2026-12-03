@@ -134,6 +134,7 @@ export async function getIndicadoresContratacionFacilitadores(
             `
             )
             .order("fecha_ingreso", { ascending: false, nullsFirst: false })
+            .order("id", { ascending: true })
             .range(from, to),
         "facilitadores",
       ),
@@ -144,6 +145,7 @@ export async function getIndicadoresContratacionFacilitadores(
             .select(
               "id, nombre_apellido, cedula, fecha_entrevista, estatus, facilitador_id, promovido_at"
             )
+            .order("id", { ascending: true })
             .range(from, to),
         "facilitador_entrevistas",
       ),
@@ -153,6 +155,7 @@ export async function getIndicadoresContratacionFacilitadores(
             .from("facilitador_osi_assignments")
             .select("facilitador_id, osi_id")
             .eq("is_active", true)
+            .order("id", { ascending: true })
             .range(from, to),
         "facilitador_osi_assignments",
       ),
@@ -162,6 +165,7 @@ export async function getIndicadoresContratacionFacilitadores(
             .from("cat_ciudades")
             .select("id, nombre_ciudad, id_estado")
             .order("nombre_ciudad", { ascending: true })
+            .order("id", { ascending: true })
             .range(from, to),
         "cat_ciudades",
       ),
