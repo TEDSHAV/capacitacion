@@ -1890,6 +1890,17 @@ export default function SeguimientoServiciosClient({
                               const sesMeta = (sesSteps["en_proceso"]?.step_metadata as Record<string, unknown> | undefined) || {};
                               const isSesRescheduled = sesMeta.is_rescheduled === true && !sesSteps["en_proceso"]?.completed;
                               const isCurrent = currentNroSesion === s.nro_sesion;
+                              const executedDate =
+                                sesSteps["en_proceso"]?.completed &&
+                                typeof sesMeta.fecha_ejecutada === "string" &&
+                                sesMeta.fecha_ejecutada
+                                  ? sesMeta.fecha_ejecutada
+                                  : null;
+                              const rescheduledDate =
+                                isSesRescheduled && typeof sesMeta.new_date === "string" && sesMeta.new_date
+                                  ? sesMeta.new_date
+                                  : null;
+                              const tabDate = executedDate || rescheduledDate || s.fecha;
 
                               return (
                                 <button
@@ -1899,6 +1910,11 @@ export default function SeguimientoServiciosClient({
                                     e.stopPropagation();
                                     handleSessionSelect(osi.id_osi, s.nro_sesion ?? 1);
                                   }}
+                                  title={
+                                    executedDate && s.fecha && executedDate !== s.fecha
+                                      ? `Planificada: ${formatDate(s.fecha)} · Ejecutada: ${formatDate(executedDate)}`
+                                      : undefined
+                                  }
                                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 ${
                                     isCurrent
                                       ? "bg-white text-gray-900 shadow-xs border border-gray-200/80 font-semibold"
@@ -1912,10 +1928,10 @@ export default function SeguimientoServiciosClient({
                                       Re-agendada
                                     </span>
                                   )}
-                                  {s.fecha && (
+                                  {tabDate && (
                                     <span className={`text-[11px] flex items-center gap-1 ${isCurrent ? "text-gray-600" : "text-gray-400"}`}>
                                       <Calendar className="w-2.5 h-2.5 opacity-70" />
-                                      {formatDate(s.fecha)}
+                                      {formatDate(tabDate)}
                                     </span>
                                   )}
                                 </button>
