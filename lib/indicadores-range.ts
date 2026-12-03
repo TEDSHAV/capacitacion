@@ -12,10 +12,16 @@ export function monthsInRange(
 export function sumMeses(meses: GestionMesIndicadores[], label: string): GestionMesIndicadores {
   const sum = (key: keyof GestionMesIndicadores) =>
     meses.reduce((acc, m) => acc + ((m[key] as number) || 0), 0);
+  const lastMes = meses[meses.length - 1];
   return {
     mes: "range",
     label,
     osisRecibidas: sum("osisRecibidas"),
+    osisEjecutadasMes: sum("osisEjecutadasMes"),
+    // Carry-in and ending backlog are snapshots: for a range, use the latest month's snapshot
+    // (or max/ending) rather than summing across months which would double-count the same OSI.
+    osisArrastradas: meses.length === 1 ? (lastMes?.osisArrastradas ?? 0) : sum("osisArrastradas"),
+    osisPendientesProximosMeses: lastMes?.osisPendientesProximosMeses ?? 0,
     osisRecibidasMesesPosteriores: sum("osisRecibidasMesesPosteriores"),
     osisPlanificadas: sum("osisPlanificadas"),
     osisEjecutadasEnSuMes: sum("osisEjecutadasEnSuMes"),

@@ -76,7 +76,7 @@ export default function AgruparOsisModal({
                 Agrupar en 1 Solo Servicio
               </h3>
               <p className="text-xs text-sky-100">
-                Consolidar {selectedRows.length} OSIs para el cálculo del SLA 72h
+                Consolidar {selectedRows.length} OSIs para el indicador de 3 días
               </p>
             </div>
           </div>
@@ -100,7 +100,7 @@ export default function AgruparOsisModal({
 
           <div className="bg-sky-50/70 border border-sky-200/80 rounded-xl p-3.5 text-xs text-sky-800 leading-relaxed">
             <p className="font-semibold text-sky-900 mb-1">
-              ¿Cómo impacta el SLA de 72 horas?
+              ¿Cómo impacta el indicador de 3 días?
             </p>
             Al agrupar estas <strong>{selectedRows.length} OSIs</strong>, el sistema las contabilizará como <strong>1 solo servicio impartido</strong> en los indicadores (en lugar de penalizar el indicador con {selectedRows.length} pendientes o retrasos separados).
           </div>

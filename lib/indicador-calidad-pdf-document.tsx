@@ -326,6 +326,9 @@ export default function IndicadorCalidadPdfDocument({
       mes: mesKey,
       label: MESES_NOMBRES[idx],
       osisRecibidas: 0,
+      osisEjecutadasMes: 0,
+      osisArrastradas: 0,
+      osisPendientesProximosMeses: 0,
       osisRecibidasMesesPosteriores: 0,
       osisPlanificadas: 0,
       osisEjecutadasEnSuMes: 0,
@@ -343,26 +346,35 @@ export default function IndicadorCalidadPdfDocument({
     };
   });
 
-  const total = sumMeses(fullMonths, "Total");
+  const baseSum = sumMeses(fullMonths, "Total");
+  const uniqueArrastradas =
+    fullMonths.length <= 1
+      ? (fullMonths[0]?.osisArrastradas ?? 0)
+      : data.metricOsis
+        ? new Set(
+            fullMonths.flatMap(
+              (m) => data.metricOsis?.[`arrastradas_${m.mes}`]?.map((x) => x.id) ?? []
+            )
+          ).size
+        : baseSum.osisArrastradas;
+  const total: GestionMesIndicadores = {
+    ...baseSum,
+    osisArrastradas: uniqueArrastradas,
+  };
   const mesData = total;
 
-  // Base for course percentages: OSIs Planificadas (courses planned to be executed that month)
-  // fallback to OSIs Recibidas if planificadas is 0
+  // Base for course percentages: executed in the month + pending for upcoming months
   const baseCursosMes =
-    mesData.osisPlanificadas > 0
-      ? mesData.osisPlanificadas
-      : mesData.osisRecibidas > 0
-      ? mesData.osisRecibidas
-      : 0;
+    mesData.osisEjecutadasMes + mesData.osisPendientesProximosMeses;
 
   const pctRealizadas =
     baseCursosMes > 0
-      ? Math.round((mesData.osisEjecutadasEnSuMes / baseCursosMes) * 100)
+      ? Math.round((mesData.osisEjecutadasMes / baseCursosMes) * 100)
       : 0;
 
   const pctPendientes =
     baseCursosMes > 0
-      ? Math.round((mesData.osisPendientes / baseCursosMes) * 100)
+      ? Math.round((mesData.osisPendientesProximosMeses / baseCursosMes) * 100)
       : 0;
 
   const pctAsistidos =
@@ -405,7 +417,7 @@ export default function IndicadorCalidadPdfDocument({
         {/* KPI Mini Summary Cards for the active period */}
         <View style={styles.summaryPillsRow}>
           <View style={styles.summaryPill}>
-            <Text style={styles.summaryPillLabel}>% Cursos Realizados</Text>
+            <Text style={styles.summaryPillLabel}>% Cursos Ejecutados</Text>
             <Text
               style={[
                 styles.summaryPillValue,
@@ -415,7 +427,7 @@ export default function IndicadorCalidadPdfDocument({
               {pctRealizadas}%
             </Text>
             <Text style={styles.summaryPillSub}>
-              {mesData.osisEjecutadasEnSuMes} de {baseCursosMes} cursos planif.
+              {mesData.osisEjecutadasMes} de {baseCursosMes} OSIs activas
             </Text>
           </View>
 
@@ -425,7 +437,7 @@ export default function IndicadorCalidadPdfDocument({
               {pctPendientes}%
             </Text>
             <Text style={styles.summaryPillSub}>
-              {mesData.osisPendientes} pendientes · {mesData.osisEjecutadasOtroMes} ejec. otro mes
+              {mesData.osisPendientesProximosMeses} pend. próx. meses · {mesData.osisArrastradas} arrastradas
             </Text>
           </View>
 
@@ -461,47 +473,41 @@ export default function IndicadorCalidadPdfDocument({
         <View style={styles.table}>
           {/* Super-Header */}
           <View style={styles.tableRow}>
-            <View style={[styles.thSuper, { width: "10%", backgroundColor: "#e2e8f0" }]}>
+            <View style={[styles.thSuper, { width: "12%", backgroundColor: "#e2e8f0" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSuper, { width: "58%", backgroundColor: "#fef3c7", color: "#92400e" }]}>
-              <Text>PLANIFICACIÓN Y EJECUCIÓN (POR MES PROGRAMADO)</Text>
+            <View style={[styles.thSuper, { width: "52%", backgroundColor: "#fef3c7", color: "#92400e" }]}>
+              <Text>GESTIÓN DE OSIS (FLUJO MENSUAL)</Text>
             </View>
-            <View style={[styles.thSuper, { width: "32%", backgroundColor: "#e0f2fe", color: "#0369a1" }]}>
+            <View style={[styles.thSuper, { width: "36%", backgroundColor: "#e0f2fe", color: "#0369a1" }]}>
               <Text>PARTICIPANTES (CURSOS EJECUTADOS EN EL MES)</Text>
             </View>
           </View>
 
           {/* Sub-Header */}
           <View style={styles.tableRow}>
-            <View style={[styles.thSub, { width: "10%" }]}>
+            <View style={[styles.thSub, { width: "12%" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "10%" }]}>
-              <Text>OSIS PROG.</Text>
+            <View style={[styles.thSub, { width: "13%" }]}>
+              <Text>RECIBIDAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "10%" }]}>
-              <Text>EJEC. EN MES</Text>
+            <View style={[styles.thSub, { width: "13%" }]}>
+              <Text>EJECUTADAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "10%" }]}>
-              <Text>EJEC. OTRO MES</Text>
+            <View style={[styles.thSub, { width: "13%" }]}>
+              <Text>ARRASTRADAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "9%" }]}>
-              <Text>PENDIENTES</Text>
+            <View style={[styles.thSub, { width: "13%" }]}>
+              <Text>PEND. PRÓX. MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "9%" }]}>
-              <Text>REZAGADAS</Text>
-            </View>
-            <View style={[styles.thSub, { width: "10%" }]}>
-              <Text>OSIS RECIB.</Text>
-            </View>
-            <View style={[styles.thSub, { width: "11%" }]}>
+            <View style={[styles.thSub, { width: "12%" }]}>
               <Text>PART. ESTIM.</Text>
             </View>
-            <View style={[styles.thSub, { width: "11%" }]}>
+            <View style={[styles.thSub, { width: "12%" }]}>
               <Text>PART. CERTIF.</Text>
             </View>
-            <View style={[styles.thSub, { width: "10%" }]}>
+            <View style={[styles.thSub, { width: "12%" }]}>
               <Text>CARNETS PVC</Text>
             </View>
           </View>
@@ -516,41 +522,36 @@ export default function IndicadorCalidadPdfDocument({
                 key={m.mes}
                 style={isSelected ? styles.tableRowHighlighted : styles.tableRow}
               >
-                <Text style={[styles.tdMes, { width: "10%" }]}>{nombreMes}</Text>
-                <Text style={[styles.tdNum, { width: "10%" }]}>{m.osisPlanificadas || 0}</Text>
-                <Text style={[styles.tdNum, { width: "10%" }]}>{m.osisEjecutadasEnSuMes || 0}</Text>
-                <Text style={[styles.tdNum, { width: "10%" }]}>{m.osisEjecutadasOtroMes || 0}</Text>
-                <Text style={[styles.tdNum, { width: "9%" }]}>{m.osisPendientes || 0}</Text>
-                <Text style={[styles.tdNum, { width: "9%" }]}>{m.osisRezagadasEjecutadas || 0}</Text>
-                <Text style={[styles.tdNum, { width: "10%" }]}>{m.osisRecibidas || 0}</Text>
-                <Text style={[styles.tdNum, { width: "11%" }]}>{m.participantesPlanificados || 0}</Text>
-                <Text style={[styles.tdNum, { width: "11%" }]}>{m.participantesLista || 0}</Text>
-                <Text style={[styles.tdNum, { width: "10%" }]}>{m.pvc || 0}</Text>
+                <Text style={[styles.tdMes, { width: "12%" }]}>{nombreMes}</Text>
+                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisRecibidas || 0}</Text>
+                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisEjecutadasMes || 0}</Text>
+                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisArrastradas || 0}</Text>
+                <Text style={[styles.tdNum, { width: "13%" }]}>{m.osisPendientesProximosMeses || 0}</Text>
+                <Text style={[styles.tdNum, { width: "12%" }]}>{m.participantesPlanificados || 0}</Text>
+                <Text style={[styles.tdNum, { width: "12%" }]}>{m.participantesLista || 0}</Text>
+                <Text style={[styles.tdNum, { width: "12%" }]}>{m.pvc || 0}</Text>
               </View>
             );
           })}
 
           {/* TOTAL Row */}
           <View style={styles.tableRowTotal}>
-            <Text style={[styles.tdTotalMes, { width: "10%" }]}>TOTAL</Text>
-            <Text style={[styles.tdTotalNum, { width: "10%" }]}>{total.osisPlanificadas}</Text>
-            <Text style={[styles.tdTotalNum, { width: "10%" }]}>{total.osisEjecutadasEnSuMes}</Text>
-            <Text style={[styles.tdTotalNum, { width: "10%" }]}>{total.osisEjecutadasOtroMes}</Text>
-            <Text style={[styles.tdTotalNum, { width: "9%" }]}>{total.osisPendientes}</Text>
-            <Text style={[styles.tdTotalNum, { width: "9%" }]}>{total.osisRezagadasEjecutadas}</Text>
-            <Text style={[styles.tdTotalNum, { width: "10%" }]}>{total.osisRecibidas}</Text>
-            <Text style={[styles.tdTotalNum, { width: "11%" }]}>{total.participantesPlanificados}</Text>
-            <Text style={[styles.tdTotalNum, { width: "11%" }]}>{total.participantesLista}</Text>
-            <Text style={[styles.tdTotalNum, { width: "10%" }]}>{total.pvc}</Text>
+            <Text style={[styles.tdTotalMes, { width: "12%" }]}>TOTAL</Text>
+            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisRecibidas}</Text>
+            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisEjecutadasMes}</Text>
+            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisArrastradas}</Text>
+            <Text style={[styles.tdTotalNum, { width: "13%" }]}>{total.osisPendientesProximosMeses}</Text>
+            <Text style={[styles.tdTotalNum, { width: "12%" }]}>{total.participantesPlanificados}</Text>
+            <Text style={[styles.tdTotalNum, { width: "12%" }]}>{total.participantesLista}</Text>
+            <Text style={[styles.tdTotalNum, { width: "12%" }]}>{total.pvc}</Text>
           </View>
         </View>
         <Text style={{ fontSize: 5.5, color: "#475569", marginTop: 2, marginBottom: 6, lineHeight: 1.3 }}>
-          Programadas = Ejec. en mes + Ejec. otro mes + Pendientes. Rezagadas: programadas en meses
-          anteriores cuya ejecución inició tarde y culminó en este mes (los cursos multi-mes que iniciaron a
-          tiempo no se consideran rezagados). OSIs recibidas se cuentan por fecha de emisión de Negocios.
-          Participantes estimados (SOLPED/OSI), certificados y carnets corresponden a los cursos
-          ejecutados en el mes, sin importar la fecha de emisión del documento. Documentos emitidos en el
-          periodo por fecha de emisión: {total.certificadosEmitidos} certificados · {total.pvcEmitidos} carnets PVC.
+          Recibidas: por fecha de emisión de la OSI. Ejecutadas: todas las OSIs culminadas en el mes
+          (incluye arrastradas). Arrastradas: planificadas en meses anteriores y pendientes al iniciar el mes
+          (el total anual muestra OSIs únicas arrastradas). Pend. Próx. Mes: OSIs abiertas al cierre del mes
+          (el total refleja el cierre del último mes). Participantes estimados, certificados y carnets PVC
+          corresponden a las OSIs ejecutadas en el mes.
         </Text>
 
         {/* Table 2: PLANIFICACIÓN Y EJECUCIÓN (Porcentajes) */}
@@ -563,19 +564,16 @@ export default function IndicadorCalidadPdfDocument({
             <View style={[styles.thSub, { width: "14%" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "16.5%" }]}>
-              <Text>% EJEC. EN SU MES</Text>
+            <View style={[styles.thSub, { width: "18%" }]}>
+              <Text>% EJECUTADAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "16.5%" }]}>
-              <Text>% EJEC. OTRO MES</Text>
+            <View style={[styles.thSub, { width: "18%" }]}>
+              <Text>% PEND. PRÓX. MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "16.5%" }]}>
-              <Text>% PENDIENTES</Text>
-            </View>
-            <View style={[styles.thSub, { width: "16.5%" }]}>
+            <View style={[styles.thSub, { width: "18%" }]}>
               <Text>% PART. CERTIF.</Text>
             </View>
-            <View style={[styles.thSub, { width: "20%" }]}>
+            <View style={[styles.thSub, { width: "32%" }]}>
               <Text>ESTADO VS META ({metaPorcentaje}%)</Text>
             </View>
           </View>
@@ -584,26 +582,16 @@ export default function IndicadorCalidadPdfDocument({
             const isSelected = fullMonths.length === 1;
             const monthIdx = parseInt(m.mes.split("-")[1], 10) - 1;
             const nombreMes = MESES_NOMBRES[monthIdx] || m.label.toUpperCase();
-            const baseCursos =
-              m.osisPlanificadas > 0
-                ? m.osisPlanificadas
-                : m.osisRecibidas > 0
-                ? m.osisRecibidas
-                : 0;
+            const baseCursos = m.osisEjecutadasMes + m.osisPendientesProximosMeses;
 
             const pctR =
               baseCursos > 0
-                ? Math.round((m.osisEjecutadasEnSuMes / baseCursos) * 100)
+                ? Math.round((m.osisEjecutadasMes / baseCursos) * 100)
                 : 0;
 
             const pctP =
               baseCursos > 0
-                ? Math.round((m.osisPendientes / baseCursos) * 100)
-                : 0;
-
-            const pctO =
-              baseCursos > 0
-                ? Math.round((m.osisEjecutadasOtroMes / baseCursos) * 100)
+                ? Math.round((m.osisPendientesProximosMeses / baseCursos) * 100)
                 : 0;
 
             const pctA =
@@ -627,15 +615,15 @@ export default function IndicadorCalidadPdfDocument({
                 key={`p-${m.mes}`}
                 style={isSelected ? styles.tableRowHighlighted : styles.table2Row}
               >
-                <Text style={styles.td2Mes}>{nombreMes}</Text>
-                <Text style={styles.td2Pct}>{pctR}%</Text>
-                <Text style={styles.td2Pct}>{pctO}%</Text>
-                <Text style={styles.td2Pct}>{pctP}%</Text>
-                <Text style={styles.td2Pct}>{pctA}%</Text>
+                <Text style={[styles.td2Mes, { width: "14%" }]}>{nombreMes}</Text>
+                <Text style={[styles.td2Pct, { width: "18%" }]}>{pctR}%</Text>
+                <Text style={[styles.td2Pct, { width: "18%" }]}>{pctP}%</Text>
+                <Text style={[styles.td2Pct, { width: "18%" }]}>{pctA}%</Text>
                 <Text
                   style={[
                     styles.td2Meta,
                     {
+                      width: "32%",
                       color:
                         baseCursos === 0
                           ? "#64748b"
@@ -652,10 +640,10 @@ export default function IndicadorCalidadPdfDocument({
           })}
         </View>
 
-        {/* Section 3: CUMPLIMIENTO EN 72 HORAS */}
+        {/* Section 3: INDICADOR DE 3 DÍAS */}
         <View style={styles.sectionTitleBox}>
           <Text style={styles.sectionTitle}>
-            Cumplimiento en 72 Horas — Emisión de Certificados ({(fullMonths[fullMonths.length - 1]?.label || selectedMesLabel).toUpperCase()})
+            Indicador de 3 Días — Emisión de Certificados ({(fullMonths[fullMonths.length - 1]?.label || selectedMesLabel).toUpperCase()})
           </Text>
         </View>
 
@@ -669,13 +657,13 @@ export default function IndicadorCalidadPdfDocument({
             <Text style={styles.cumplimiento72Val}>{aggregates72h?.totalEvaluadas ?? 0}</Text>
           </View>
           <View style={styles.cumplimiento72Col}>
-            <Text style={styles.cumplimiento72Label}>{"A TIEMPO (<=72H)"}</Text>
+            <Text style={styles.cumplimiento72Label}>{"A TIEMPO (<=3 DÍAS)"}</Text>
             <Text style={[styles.cumplimiento72Val, { color: "#15803d" }]}>
               {aggregates72h?.dentro72 ?? 0}
             </Text>
           </View>
           <View style={styles.cumplimiento72Col}>
-            <Text style={styles.cumplimiento72Label}>{"DEMORADAS (>72H)"}</Text>
+            <Text style={styles.cumplimiento72Label}>{"DEMORADAS (>3 DÍAS)"}</Text>
             <Text style={[styles.cumplimiento72Val, { color: (aggregates72h?.fuera72 ?? 0) > 0 ? "#b91c1c" : "#15803d" }]}>
               {aggregates72h?.fuera72 ?? 0}
             </Text>

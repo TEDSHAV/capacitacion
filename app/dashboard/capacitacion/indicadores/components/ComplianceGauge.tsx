@@ -50,10 +50,10 @@ export default function ComplianceGauge({
       <div className="flex items-center justify-between mb-4">
         <div>
           <h3 className="text-sm font-semibold text-gray-900">
-            Cumplimiento 72 horas
+            Indicador de 3 días
           </h3>
           <p className="text-xs text-gray-400 mt-0.5">
-            Distribución de {total} OSIs por estado · 72 horas
+            Distribución de {total} OSIs por estado · 3 días hábiles
           </p>
         </div>
       </div>
@@ -166,7 +166,7 @@ export default function ComplianceGauge({
         <Stat
           label="Pendientes en riesgo"
           value={aggregates.enRiesgoPendientes}
-          hint="ya sobre 72 horas"
+          hint="ya sobre 3 días hábiles"
           danger={aggregates.enRiesgoPendientes > 0}
         />
       </div>

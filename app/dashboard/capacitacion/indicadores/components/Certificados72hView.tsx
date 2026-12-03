@@ -299,7 +299,7 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Cumplimiento en 72 Horas
+                Indicador de 3 Días
               </p>
               <h3 className={`text-3xl font-extrabold mt-1 tracking-tight ${pctColor}`}>
                 {pct != null ? `${pct}%` : "—"}
@@ -387,7 +387,7 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                   ? "ring-2 ring-red-500 border-red-300"
                   : "border-gray-200"
               }`}
-              title="Servicios con capacitación impartida que superaron el plazo de 72h hábiles para emitir certificados"
+              title="Servicios con capacitación impartida que superaron el plazo de 3 días hábiles para emitir certificados"
             >
               <div className="flex items-start justify-between">
                 <div>
@@ -557,7 +557,7 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                 </span>
               </h4>
               <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
-                Se detectaron {aggregates.potentialDuplicateOsisCount} OSIs que coinciden en fecha de ejecución, empresa y curso pero no están agrupadas. Agruparlas consolida los indicadores de 72h y evita duplicar horas dictadas en reportes.
+                Se detectaron {aggregates.potentialDuplicateOsisCount} OSIs que coinciden en fecha de ejecución, empresa y curso pero no están agrupadas. Agruparlas consolida el indicador de 3 días y evita duplicar horas dictadas en reportes.
               </p>
             </div>
           </div>
@@ -1202,6 +1202,9 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                             <div className="flex flex-col items-start gap-0.5">
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 text-red-700 font-semibold border border-red-200">
                                 <AlertTriangle className="w-3 h-3 text-red-600" />
+                                Emitidos fuera del plazo de 3 días
+                              </span>
+                              <span className="text-[10px] text-red-600 pl-1">
                                 {r.diasHabiles} días hábiles (+{r.brechaDias}d retraso)
                               </span>
                               {r.atribucionDemora === "demora_facilitador" ? (
@@ -1217,9 +1220,9 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                               ) : r.atribucionDemora === "en_gestion" ? (
                                 <span
                                   className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-50 text-slate-600 border border-slate-200"
-                                  title={r.atribucionDetalle || "Soportes recibidos. En trámite interno de emisión"}
+                                  title={r.atribucionDetalle || "Soportes recibidos. Demora en emisión de certificado"}
                                 >
-                                  En trámite interno
+                                  Demora en emisión de certificado
                                 </span>
                               ) : null}
                             </div>
@@ -1229,12 +1232,12 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                               {(r.brechaDias ?? 0) > 0 ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200">
                                   <Hourglass className="w-3 h-3 text-amber-600" />
-                                  Demora en emisión (+{r.brechaDias}d retraso)
+                                  Pendiente por emitir (+{r.brechaDias}d retraso)
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-semibold border border-sky-200">
                                   <Clock className="w-3 h-3 text-sky-600" />
-                                  Pendiente (En plazo)
+                                  Pendiente por emitir (En plazo)
                                 </span>
                               )}
                               {r.atribucionDemora === "demora_facilitador" ? (
@@ -1250,9 +1253,9 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                               ) : r.atribucionDemora === "en_gestion" ? (
                                 <span
                                   className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-50 text-slate-600 border border-slate-200"
-                                  title={r.atribucionDetalle || "Soportes recibidos. En trámite interno de emisión"}
+                                  title={r.atribucionDetalle || "Soportes recibidos. Demora en emisión de certificado"}
                                 >
-                                  En trámite interno
+                                  Demora en emisión de certificado
                                 </span>
                               ) : null}
                             </div>

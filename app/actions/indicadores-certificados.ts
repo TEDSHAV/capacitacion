@@ -230,15 +230,25 @@ export async function getIndicadoresCertificados72h(
       .map((o) => o.id_osi)
       .filter((v): v is number => v != null);
 
-    // Map osiId -> numeric nro_osi (for joining certificados.nro_osi).
-    // certificados.nro_osi references ejecucion_osi.nro_osi_secuencial (as
-    // an integer). Instead of parsing the formatted nro_osi string from the
-    // view (which is fragile), we query ejecucion_osi directly using id_osi
-    // (the primary key) to get nro_osi_secuencial. This is the exact field
-    // that certificados.nro_osi stores.
-    const numericOsiByOsiId = new Map<number, number>();
-    {
-      const ejecucionRows = await fetchChunkedIn<{
+    // 1 & 2 & 3b & 3d & 3e. Batch fetch all osiId-keyed tables in parallel!
+    type AjusteRow = {
+      osi_id: number;
+      fecha_ejecucion: string | null;
+      fecha_emision: string | null;
+      motivo: string | null;
+      updated_at: string | null;
+      emitido_en_otra_osi?: boolean | null;
+      osi_referencia_id?: number | null;
+      nro_osi_referencia?: string | null;
+    };
+    interface UploadRecord {
+      osi_id: number;
+      category: string | null;
+      created_at: string;
+    }
+
+    const [ejecucionRows, sesionRows, assignRows, ajRows, upRows] = await Promise.all([
+      fetchChunkedIn<{
         id: number;
         nro_osi_secuencial: string | number | null;
       }>(
@@ -251,22 +261,65 @@ export async function getIndicadoresCertificados72h(
             .order("id", { ascending: true })
             .range(from, to),
         "ejecucion_osi",
-      );
-      for (const e of ejecucionRows) {
-        const seq = e.nro_osi_secuencial;
-        if (seq != null) {
-          // nro_osi_secuencial is a string; parse to int (matches
-          // certificados.nro_osi which is integer)
-          const n = typeof seq === "number" ? seq : parseInt(String(seq), 10);
-          if (Number.isFinite(n)) numericOsiByOsiId.set(e.id, n);
-        }
+      ),
+      fetchChunkedIn<SesionRow>(
+        osiIds,
+        (chunk, from, to) =>
+          supabase
+            .from("osi_sesion")
+            .select("id_osi, nro_sesion, fecha, fecha_ejecutada")
+            .in("id_osi", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "osi_sesion",
+      ),
+      fetchChunkedIn<AssignmentRow>(
+        osiIds,
+        (chunk, from, to) =>
+          supabase
+            .from("facilitador_osi_assignments")
+            .select(
+              "osi_id, facilitador_id, nro_sesion, is_active, created_at, updated_at, facilitadores!inner(nombre_apellido)",
+            )
+            .in("osi_id", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "facilitador_osi_assignments",
+      ),
+      fetchChunkedIn<AjusteRow>(
+        osiIds,
+        (chunk, from, to) =>
+          supabase
+            .from("capacitacion_indicadores_ajustes")
+            .select("*")
+            .in("osi_id", chunk)
+            .order("osi_id", { ascending: true })
+            .range(from, to),
+        "capacitacion_indicadores_ajustes",
+      ),
+      fetchChunkedIn<UploadRecord>(
+        osiIds,
+        (chunk, from, to) =>
+          supabase
+            .from("ejecucion_osi_asistencia")
+            .select("osi_id, category, created_at")
+            .in("osi_id", chunk)
+            .order("created_at", { ascending: true })
+            .range(from, to),
+        "ejecucion_osi_asistencia",
+      ),
+    ]);
+
+    const numericOsiByOsiId = new Map<number, number>();
+    for (const e of ejecucionRows) {
+      const seq = e.nro_osi_secuencial;
+      if (seq != null) {
+        const n = typeof seq === "number" ? seq : parseInt(String(seq), 10);
+        if (Number.isFinite(n)) numericOsiByOsiId.set(e.id, n);
       }
     }
     const numericOsis = Array.from(new Set(numericOsiByOsiId.values()));
 
-    // 2. Batch fetch osi_sesion dates → compute the clock start date per OSI.
-    //    For each session, track planned date and actual execution date.
-    //    An OSI is fully executed when EVERY session has fecha_ejecutada populated.
     type SesionAggInfo = {
       totalSesiones: number;
       ejecutadasSesiones: number;
@@ -277,72 +330,47 @@ export async function getIndicadoresCertificados72h(
     const sesionAggByOsi = new Map<number, SesionAggInfo>();
     const maxSesionFechaByOsi = new Map<number, string>();
     const usedFechaEjecutadaByOsi = new Set<number>();
-    // Per-session dates (nro_sesion + effective date), used below to
-    // historically resolve which facilitador taught each session.
     const sessionsByOsi = new Map<number, { nroSesion: number; sessionDate: string }[]>();
-    {
-      const sesionRows = await fetchChunkedIn<SesionRow>(
-        osiIds,
-        (chunk, from, to) =>
-          supabase
-            .from("osi_sesion")
-            .select("id_osi, nro_sesion, fecha, fecha_ejecutada")
-            .in("id_osi", chunk)
-            .order("id", { ascending: true })
-            .range(from, to),
-        "osi_sesion",
-      );
-      for (const s of sesionRows) {
-        const agg = sesionAggByOsi.get(s.id_osi) ?? {
-          totalSesiones: 0,
-          ejecutadasSesiones: 0,
-          maxFechaEjecutada: null,
-          maxFechaPlanificada: null,
-          allSessionsExecuted: false,
-        };
-        agg.totalSesiones += 1;
-        if (s.fecha) {
-          if (!agg.maxFechaPlanificada || s.fecha > agg.maxFechaPlanificada) {
-            agg.maxFechaPlanificada = s.fecha;
-          }
+    for (const s of sesionRows) {
+      const agg = sesionAggByOsi.get(s.id_osi) ?? {
+        totalSesiones: 0,
+        ejecutadasSesiones: 0,
+        maxFechaEjecutada: null,
+        maxFechaPlanificada: null,
+        allSessionsExecuted: false,
+      };
+      agg.totalSesiones += 1;
+      if (s.fecha) {
+        if (!agg.maxFechaPlanificada || s.fecha > agg.maxFechaPlanificada) {
+          agg.maxFechaPlanificada = s.fecha;
         }
-        if (s.fecha_ejecutada) {
-          agg.ejecutadasSesiones += 1;
-          if (!agg.maxFechaEjecutada || s.fecha_ejecutada > agg.maxFechaEjecutada) {
-            agg.maxFechaEjecutada = s.fecha_ejecutada;
-          }
-        }
-        agg.allSessionsExecuted =
-          agg.totalSesiones > 0 && agg.ejecutadasSesiones === agg.totalSesiones;
-        sesionAggByOsi.set(s.id_osi, agg);
-
-        // Per-session: prefer fecha_ejecutada, fall back to fecha
-        const sessionDate = s.fecha_ejecutada ?? s.fecha;
-        if (!sessionDate) continue;
-        const cur = maxSesionFechaByOsi.get(s.id_osi) ?? null;
-        if (!cur || sessionDate > cur) {
-          maxSesionFechaByOsi.set(s.id_osi, sessionDate);
-          // Track whether the winning session used fecha_ejecutada
-          if (s.fecha_ejecutada) {
-            usedFechaEjecutadaByOsi.add(s.id_osi);
-          } else {
-            usedFechaEjecutadaByOsi.delete(s.id_osi);
-          }
-        }
-        const list = sessionsByOsi.get(s.id_osi) ?? [];
-        list.push({ nroSesion: s.nro_sesion, sessionDate });
-        sessionsByOsi.set(s.id_osi, list);
       }
+      if (s.fecha_ejecutada) {
+        agg.ejecutadasSesiones += 1;
+        if (!agg.maxFechaEjecutada || s.fecha_ejecutada > agg.maxFechaEjecutada) {
+          agg.maxFechaEjecutada = s.fecha_ejecutada;
+        }
+      }
+      agg.allSessionsExecuted =
+        agg.totalSesiones > 0 && agg.ejecutadasSesiones === agg.totalSesiones;
+      sesionAggByOsi.set(s.id_osi, agg);
+
+      const sessionDate = s.fecha_ejecutada ?? s.fecha;
+      if (!sessionDate) continue;
+      const cur = maxSesionFechaByOsi.get(s.id_osi) ?? null;
+      if (!cur || sessionDate > cur) {
+        maxSesionFechaByOsi.set(s.id_osi, sessionDate);
+        if (s.fecha_ejecutada) {
+          usedFechaEjecutadaByOsi.add(s.id_osi);
+        } else {
+          usedFechaEjecutadaByOsi.delete(s.id_osi);
+        }
+      }
+      const list = sessionsByOsi.get(s.id_osi) ?? [];
+      list.push({ nroSesion: s.nro_sesion, sessionDate });
+      sessionsByOsi.set(s.id_osi, list);
     }
 
-    // 3. Batch fetch certificados: MIN(created_at) + MIN(fecha_emision) +
-    //    a facilitador per nro_osi.
-    //    created_at (TIMESTAMPTZ, auto DEFAULT now()) is the PRIMARY source —
-    //    it's when the certificate was actually registered in the system and
-    //    cannot be edited by users. fecha_emision (DATE, user-typed) is the
-    //    FALLBACK only; in practice it's frequently back-dated (a data check
-    //    found it 3+ days earlier than created_at in ~60% of OSIs), so using
-    //    it as the clock would overstate compliance.
     const certByNumericOsi = new Map<
       number,
       {
@@ -354,9 +382,6 @@ export async function getIndicadoresCertificados72h(
     >();
     const facilitadorNames = new Map<number, string>();
     {
-      // Pages through ALL cert rows: an OSI with many participants produces
-      // one cert row per participant, so the default 1000-row cap would
-      // silently drop most OSIs' certificates.
       const certs = await fetchChunkedIn<{
         nro_osi: number | null;
         fecha_emision: string | null;
@@ -390,11 +415,9 @@ export async function getIndicadoresCertificados72h(
             sedeId: c.id_sede ?? null,
           });
         } else {
-          // MIN(fecha_emision): earliest actual emission date (primary)
           if (fe && (!existing.minFechaEmision || fe < existing.minFechaEmision)) {
             existing.minFechaEmision = fe;
           }
-          // MIN(created_at): earliest DB insert timestamp (fallback)
           if (ca && (!existing.minCreatedAt || ca < existing.minCreatedAt)) {
             existing.minCreatedAt = ca;
           }
@@ -418,43 +441,17 @@ export async function getIndicadoresCertificados72h(
       }
     }
 
-    // 3b. Batch fetch ALL facilitador_osi_assignments rows (not just
-    //     is_active=true) for the "por facilitador de sesión" dimension, so
-    //     we can reconstruct who was actually assigned at each session's
-    //     execution time rather than who is currently assigned. Rows are
-    //     never hard-deleted (reassignment/unassignment only flips
-    //     is_active), so the full history is available.
     const assignmentsByOsi = new Map<number, AssignmentRow[]>();
-    {
-      const assignRows = await fetchChunkedIn<AssignmentRow>(
-        osiIds,
-        (chunk, from, to) =>
-          supabase
-            .from("facilitador_osi_assignments")
-            .select(
-              "osi_id, facilitador_id, nro_sesion, is_active, created_at, updated_at, facilitadores!inner(nombre_apellido)",
-            )
-            .in("osi_id", chunk)
-            .order("id", { ascending: true })
-            .range(from, to),
-        "facilitador_osi_assignments",
-      );
-      for (const a of assignRows) {
-        const list = assignmentsByOsi.get(a.osi_id) ?? [];
-        list.push(a);
-        assignmentsByOsi.set(a.osi_id, list);
-      }
+    for (const a of assignRows) {
+      const list = assignmentsByOsi.get(a.osi_id) ?? [];
+      list.push(a);
+      assignmentsByOsi.set(a.osi_id, list);
     }
     const sessionFacilitadorNamesByOsi = resolveHistoricalFacilitadoresPorOsi(
       sessionsByOsi,
       assignmentsByOsi,
     );
 
-    // 3c. Batch fetch sede names from empresa_sedes. The sede is stored on
-    //     certificados.id_sede (set when certificates are issued), not
-    //     reliably on the OSI view. We collect id_sede from both the view
-    //     and the certificados fetch above, then resolve names via
-    //     empresa_sedes.nombre_sede.
     const sedeNameById = new Map<number, string>();
     const sedeIdsFromView = osis
       .map((o) => o.id_sede)
@@ -480,63 +477,16 @@ export async function getIndicadoresCertificados72h(
       }
     }
 
-    // 3d. Batch fetch manual SLA date adjustments from capacitacion_indicadores_ajustes.
-    //     Allows overriding fechaEjecucion and/or fechaEmision strictly for the
-    //     indicadores 72h compliance calculations, without altering operational tables.
-    type AjusteRow = {
-      osi_id: number;
-      fecha_ejecucion: string | null;
-      fecha_emision: string | null;
-      motivo: string | null;
-      updated_at: string | null;
-      emitido_en_otra_osi?: boolean | null;
-      osi_referencia_id?: number | null;
-      nro_osi_referencia?: string | null;
-    };
     const ajustesByOsi = new Map<number, AjusteRow>();
-    {
-      const ajRows = await fetchChunkedIn<AjusteRow>(
-        osiIds,
-        (chunk, from, to) =>
-          supabase
-            .from("capacitacion_indicadores_ajustes")
-            .select("*")
-            .in("osi_id", chunk)
-            .order("osi_id", { ascending: true })
-            .range(from, to),
-        "capacitacion_indicadores_ajustes",
-      );
-      for (const a of ajRows) {
-        ajustesByOsi.set(a.osi_id, a);
-      }
+    for (const a of ajRows) {
+      ajustesByOsi.set(a.osi_id, a);
     }
 
-    // 3c. Facilitator upload records (ejecucion_osi_asistencia)
-    // Used to detect whether documentation was submitted by the facilitator on time,
-    // identifying bottlenecks without penalizing internal Capacitación processing.
-    interface UploadRecord {
-      osi_id: number;
-      category: string | null;
-      created_at: string;
-    }
     const uploadsByOsi = new Map<number, UploadRecord[]>();
-    {
-      const upRows = await fetchChunkedIn<UploadRecord>(
-        osiIds,
-        (chunk, from, to) =>
-          supabase
-            .from("ejecucion_osi_asistencia")
-            .select("osi_id, category, created_at")
-            .in("osi_id", chunk)
-            .order("created_at", { ascending: true })
-            .range(from, to),
-        "ejecucion_osi_asistencia",
-      );
-      for (const u of upRows) {
-        const list = uploadsByOsi.get(u.osi_id) || [];
-        list.push(u);
-        uploadsByOsi.set(u.osi_id, list);
-      }
+    for (const u of upRows) {
+      const list = uploadsByOsi.get(u.osi_id) || [];
+      list.push(u);
+      uploadsByOsi.set(u.osi_id, list);
     }
 
     // 3e. Cross-pollinate uploads across candidate multi-OSI companions

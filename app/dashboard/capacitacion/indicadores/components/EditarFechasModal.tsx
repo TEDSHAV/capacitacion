@@ -218,7 +218,7 @@ export default function EditarFechasModal({
     if (execDate > now) {
       return {
         estado: "programada" as const,
-        label: "Programada · Fecha en el futuro (reloj 72h aún no inicia)",
+        label: "Programada · Fecha en el futuro (plazo de 3 días aún no inicia)",
         color: "text-indigo-700 bg-indigo-50 border-indigo-200",
       };
     }
@@ -402,7 +402,7 @@ export default function EditarFechasModal({
           <div className="flex items-start gap-2.5 p-3 rounded-xl bg-sky-50/80 border border-sky-100 text-sky-900 text-xs leading-relaxed">
             <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
             <p>
-              Estos cambios se preservan <strong>exclusivamente para este tablero de indicadores (72h)</strong>.
+              Estos cambios se preservan <strong>exclusivamente para el indicador de 3 días</strong>.
               No alteran la tabla oficial de la OSI ni las fechas reales registradas en certificados del sistema.
             </p>
           </div>
@@ -740,7 +740,7 @@ export default function EditarFechasModal({
             <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
               <span className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                Simulación del Plazo SLA (72 Horas)
+                Simulación del Plazo (3 Días Hábiles)
               </span>
             </div>
             <div

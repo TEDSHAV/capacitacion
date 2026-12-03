@@ -29,60 +29,35 @@ type RowDef = {
 
 const ROWS: RowDef[] = [
   {
-    key: "planificadas",
-    label: "OSIs programadas para este mes",
-    get: (m) => m.osisPlanificadas,
-  },
-  {
-    key: "ejecutadasEnSuMes",
-    label: "ejecutadas dentro del mes",
-    get: (m) => m.osisEjecutadasEnSuMes,
-    sub: true,
-  },
-  {
-    key: "ejecutadasOtroMes",
-    label: "ejecutadas en otro mes",
-    get: (m) => m.osisEjecutadasOtroMes,
-    sub: true,
+    key: "recibidas",
+    label: "OSIs recibidas en el mes",
+    get: (m) => m.osisRecibidas,
     note: "1",
   },
   {
-    key: "pendientes",
-    label: "pendientes de ejecución",
-    get: (m) => m.osisPendientes,
-    sub: true,
-  },
-  {
-    key: "pendientesVencidas",
-    label: "con fecha ya pasada",
-    get: (m) => m.osisPendientesVencidas,
-    sub: true,
-  },
-  {
-    key: "rezagadas",
-    label: "OSIs rezagadas ejecutadas este mes",
-    get: (m) => m.osisRezagadasEjecutadas,
+    key: "ejecutadasMes",
+    label: "OSIs ejecutadas en el mes",
+    get: (m) => m.osisEjecutadasMes,
     note: "2",
   },
   {
-    key: "recibidas",
-    label: "OSIs recibidas de Negocios (por fecha de emisión)",
-    get: (m) => m.osisRecibidas,
-    groupStart: true,
+    key: "arrastradas",
+    label: "OSIs arrastradas del mes anterior",
+    get: (m) => m.osisArrastradas,
     note: "3",
   },
   {
-    key: "recibidasMesesPosteriores",
-    label: "pautadas para meses posteriores",
-    get: (m) => m.osisRecibidasMesesPosteriores,
-    sub: true,
+    key: "pendientesProximosMeses",
+    label: "OSIs pendientes para próximos meses",
+    get: (m) => m.osisPendientesProximosMeses,
+    note: "4",
   },
   {
     key: "participantesPlanificados",
     label: "Participantes estimados (SOLPED/OSI)",
     get: (m) => m.participantesPlanificados,
     groupStart: true,
-    note: "4",
+    note: "5",
   },
   {
     key: "participantesLista",
@@ -93,18 +68,6 @@ const ROWS: RowDef[] = [
     key: "pvc",
     label: "Carnets PVC de los cursos del mes",
     get: (m) => m.pvc,
-  },
-  {
-    key: "certificadosEmitidos",
-    label: "Certificados emitidos en el mes (fecha de emisión)",
-    get: (m) => m.certificadosEmitidos,
-    groupStart: true,
-    note: "5",
-  },
-  {
-    key: "pvcEmitidos",
-    label: "Carnets PVC emitidos en el mes (fecha de emisión)",
-    get: (m) => m.pvcEmitidos,
   },
 ];
 
@@ -251,22 +214,19 @@ export default function GestionMensualTable({
       </div>
       <div className="px-5 py-3 text-[11px] text-gray-400 border-t border-gray-100 space-y-0.5">
         <p>
-          <sup>1</sup> Programadas para el mes pero completadas en otro mes (normalmente
-          cursos que se extienden al mes siguiente). Programadas = dentro del mes + otro mes + pendientes.
+          <sup>1</sup> OSIs recibidas de Negocios según su fecha de emisión dentro del mes.
         </p>
         <p>
-          <sup>2</sup> Programadas en un mes anterior y cuya ejecución <em>inició</em> después de ese mes.
-          Los cursos multi-mes que arrancaron a tiempo no cuentan como rezagados.
+          <sup>2</sup> Todas las OSIs cuya ejecución culminó durante el mes (incluye OSIs arrastradas de meses anteriores).
         </p>
         <p>
-          <sup>3</sup> Población distinta a las programadas: cuenta la fecha en que Negocios emitió la OSI.
+          <sup>3</sup> OSIs planificadas en meses anteriores que seguían pendientes al iniciar el mes. El total anual muestra OSIs únicas arrastradas en el año.
         </p>
         <p>
-          <sup>4</sup> Participantes, certificados y carnets se atribuyen al mes en que la OSI fue
-          ejecutada (incluye rezagadas). &quot;Estimados&quot; es la cantidad prevista en la SOLPED/OSI, no de la lista de asistencia.
+          <sup>4</sup> OSIs abiertas al cierre del mes (planificadas para meses posteriores o pendientes por reprogramar). El total anual refleja el cierre del último mes.
         </p>
         <p>
-          <sup>5</sup> Documentos contados por su propia fecha de emisión, sin importar el mes del curso.
+          <sup>5</sup> Participantes estimados (SOLPED/OSI), certificados y carnets PVC corresponden a las OSIs ejecutadas en el mes.
         </p>
       </div>
     </div>

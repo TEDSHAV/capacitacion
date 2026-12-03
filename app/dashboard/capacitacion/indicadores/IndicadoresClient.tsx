@@ -25,7 +25,6 @@ import {
 import { CachedDataBanner } from "@/components/CachedDataBanner";
 import FilterBar, { type IndicadoresFilterState } from "./components/FilterBar";
 import GestionMensualTable from "./components/GestionMensualTable";
-import CarryPanel from "./components/CarryPanel";
 import Certificados72hView from "./components/Certificados72hView";
 import ContratacionFacilitadoresView from "./components/ContratacionFacilitadoresView";
 import IndicadorDetailModal from "./components/IndicadorDetailModal";
@@ -52,11 +51,11 @@ const TAB_DEFS: {
     label: "Gestión Mensual",
     icon: BarChart3,
     subtitle:
-      "Flujo mensual de OSIs: programadas, ejecutadas, pendientes, participantes y emisión.",
+      "Flujo mensual de OSIs: recibidas, ejecutadas, arrastradas y pendientes para próximos meses.",
   },
   {
     id: "72h",
-    label: "Certificados 72h",
+    label: "Certificados (3 días)",
     icon: Clock,
     subtitle:
       "Control de emisión de certificados dentro de 3 días hábiles tras la última sesión.",
@@ -134,43 +133,43 @@ function buildGestionFilters(state: IndicadoresFilterState) {
   };
 }
 
-interface IndicadoresCachedSnapshot {
-  gestion: GestionMensualResponse | null;
-  res72h: IndicadoresResponse | null;
-  contratacion: ContratacionFacilitadoresResponse | null;
-  error: string | null;
-  timestamp: number;
-}
+// Module-level in-memory caches per tab for instant navigation (0ms) across tabs and months
+const gestionMemCache = new Map<string, { data: GestionMensualResponse | null; error: string | null }>();
+const res72hMemCache = new Map<string, { data: IndicadoresResponse | null; error: string | null }>();
+const contratacionMemCache = new Map<string, { data: ContratacionFacilitadoresResponse | null; error: string | null }>();
 
-// Module-level in-memory cache for instant navigation (0ms) across tabs and months
-const indicadoresMemCache = new Map<string, IndicadoresCachedSnapshot>();
-
-export default function IndicadoresClient({ user: _user, filterOptions, shellUrl }: Props) {
+export default function IndicadoresClient({ user: _user, filterOptions, shellUrl: _shellUrl }: Props) {
   void _user;
+  void _shellUrl;
   const searchParams = useSearchParams();
   const isOnline = useOnlineStatus();
   const defaultMes = defaultMesForYear(CURRENT_YEAR);
-  const initialMemKey = `${CURRENT_YEAR}_${defaultMes}_all_all_all_0`;
-  const initialCache = indicadoresMemCache.get(initialMemKey);
+  const initialGestionKey = `${CURRENT_YEAR}_all_all_all`;
+  const initialGestionCache = gestionMemCache.get(initialGestionKey);
 
   const [filterState, setFilterState] = useState<IndicadoresFilterState>(DEFAULT_STATE);
   const [selectedMes, setSelectedMes] = useState(defaultMes);
   const [activeTab, setActiveTab] = useState<IndicadorTab>("gestion");
 
   const [gestion, setGestion] = useState<GestionMensualResponse | null>(
-    initialCache?.gestion ?? null
+    initialGestionCache?.data ?? null
   );
   const [gestionFromCache, setGestionFromCache] = useState(false);
   const [gestionCachedAt, setGestionCachedAt] = useState<number | null>(null);
 
-  const [data, setData] = useState<IndicadoresResponse | null>(
-    initialCache?.res72h ?? null
-  );
-  const [contratacion, setContratacion] = useState<ContratacionFacilitadoresResponse | null>(
-    initialCache?.contratacion ?? null
-  );
-  const [loading, setLoading] = useState(!initialCache);
-  const [error, setError] = useState<string | null>(initialCache?.error ?? null);
+  const [data, setData] = useState<IndicadoresResponse | null>(null);
+  const [contratacion, setContratacion] = useState<ContratacionFacilitadoresResponse | null>(null);
+  const [loadingGestion, setLoadingGestion] = useState(!initialGestionCache);
+  const [loading72h, setLoading72h] = useState(false);
+  const [loadingContratacion, setLoadingContratacion] = useState(false);
+  const [error, setError] = useState<string | null>(initialGestionCache?.error ?? null);
+
+  const loading =
+    activeTab === "gestion"
+      ? loadingGestion
+      : activeTab === "72h"
+        ? loading72h
+        : loadingContratacion;
 
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isExportingContratacionPdf, setIsExportingContratacionPdf] = useState(false);
@@ -259,119 +258,137 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
     window.history.replaceState({}, "", newUrl);
   }, [filterState, selectedMes, activeTab]);
 
-  const fetchData = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) {
-      indicadoresMemCache.clear();
+  // 1. Gestión Mensual — independent of selectedMes & activeTab (drives year selector & mesActual)
+  const fetchGestion = useCallback(async (forceRefresh = false) => {
+    const gestionKey = `${filterState.year}_${filterState.empresaId || "all"}_${filterState.facilitadorId || "all"}_${filterState.estadoId || "all"}`;
+    if (forceRefresh) gestionMemCache.delete(gestionKey);
+    const cached = forceRefresh ? null : gestionMemCache.get(gestionKey);
+    if (cached) {
+      setGestion(cached.data);
+      setError(cached.error);
+      setLoadingGestion(false);
+    } else {
+      setLoadingGestion(true);
+      setError(null);
     }
 
     const gestionFilters = buildGestionFilters(filterState);
-    const filters72h = build72hFilters(filterState, selectedMes);
     const filterKey = JSON.stringify({
       empresaId: gestionFilters.empresaId,
       facilitadorId: gestionFilters.facilitadorId,
       estadoId: gestionFilters.estadoId,
     });
+    const res = await fetchWithOfflineFallback(
+      `dash_indicadores_gestion_${filterState.year}_${filterKey}`,
+      "dash_indicadores",
+      () => getIndicadoresGestionMensual(gestionFilters)
+    ).catch((err) => {
+      console.error("Error loading gestion mensual:", err);
+      return null;
+    });
 
-    const memCacheKey = `${filterState.year}_${selectedMes}_${filterState.empresaId || "all"}_${filterState.facilitadorId || "all"}_${filterState.estadoId || "all"}_${filters72h.soloIncumplimientos ? "1" : "0"}`;
-    const cached = forceRefresh ? null : indicadoresMemCache.get(memCacheKey);
-
-    if (cached) {
-      setGestion(cached.gestion);
-      setData(cached.res72h);
-      setContratacion(cached.contratacion);
-      setError(cached.error);
-      setLoading(false);
-    } else {
-      setLoading(true);
-      setError(null);
-    }
-
-    // Parallel fetch: Gestión Mensual + Certificados 72h + Contratación Facilitadores
-    const [gestionRes, res72h, contratacionRes] = await Promise.all([
-      fetchWithOfflineFallback(
-        `dash_indicadores_gestion_${filterState.year}_${filterKey}`,
-        "dash_indicadores",
-        () => getIndicadoresGestionMensual(gestionFilters)
-      ).catch((err) => {
-        console.error("Error loading gestion mensual:", err);
-        return null;
-      }),
-      fetchWithOfflineFallback(
-        `dash_indicadores_72h_${selectedMes}_${JSON.stringify({
-          osiIds: filters72h.osiIds,
-          empresaId: filters72h.empresaId,
-          facilitadorId: filters72h.facilitadorId,
-          estadoId: filters72h.estadoId,
-          soloIncumplimientos: filters72h.soloIncumplimientos,
-        })}`,
-        "dash_indicadores",
-        () => getIndicadoresCertificados72h(filters72h)
-      ).catch((err) => {
-        console.error("Error loading indicadores 72h:", err);
-        return null;
-      }),
-      fetchWithOfflineFallback(
-        `dash_indicadores_contratacion_${filterState.year}_${filterState.estadoId || "all"}`,
-        "dash_indicadores",
-        () =>
-          getIndicadoresContratacionFacilitadores({
-            year: filterState.year,
-            estadoId: filterState.estadoId || undefined,
-          })
-      ).catch((err) => {
-        console.error("Error loading contratacion facilitadores:", err);
-        return null;
-      }),
-    ]);
-
-    const newGestion = gestionRes?.data.data ?? null;
-    const newRes72h = res72h?.data.data ?? null;
-    const newContratacion = contratacionRes?.data.data ?? null;
-    const err =
-      gestionRes?.data.error ??
-      res72h?.data.error ??
-      contratacionRes?.data.error ??
-      null;
-
+    const newGestion = res?.data.data ?? null;
+    const err = res?.data.error ?? null;
     if (newGestion) {
       setGestion(newGestion);
-      setGestionFromCache(gestionRes?.fromCache ?? false);
-      setGestionCachedAt(gestionRes?.cachedAt ?? null);
+      setGestionFromCache(res?.fromCache ?? false);
+      setGestionCachedAt(res?.cachedAt ?? null);
     } else if (!cached) {
       setGestion(null);
     }
-
-    if (newRes72h) {
-      setData(newRes72h);
-    } else if (!cached) {
-      setData(null);
-    }
-
-    if (newContratacion) {
-      setContratacion(newContratacion);
-    } else if (!cached) {
-      setContratacion(null);
-    }
-
-    if (!cached || err) {
-      setError(err);
-    }
-
-    // Save snapshot in memory cache
-    indicadoresMemCache.set(memCacheKey, {
-      gestion: newGestion || (cached?.gestion ?? null),
-      res72h: newRes72h || (cached?.res72h ?? null),
-      contratacion: newContratacion || (cached?.contratacion ?? null),
-      error: err,
-      timestamp: Date.now(),
-    });
-
-    setLoading(false);
-  }, [filterState, selectedMes]);
+    if (!cached || err) setError(err);
+    gestionMemCache.set(gestionKey, { data: newGestion || (cached?.data ?? null), error: err });
+    setLoadingGestion(false);
+  }, [filterState.year, filterState.empresaId, filterState.facilitadorId, filterState.estadoId]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchGestion();
+  }, [fetchGestion]);
+
+  // 2. Indicador de 3 días — only fetched when the 3-day tab is active
+  const fetch72h = useCallback(async (forceRefresh = false) => {
+    if (activeTab !== "72h") return;
+    const filters72h = build72hFilters(filterState, selectedMes);
+    const key = `${selectedMes}_${filterState.osiIds.join(",")}_${filterState.empresaId || "all"}_${filterState.facilitadorId || "all"}_${filterState.estadoId || "all"}_${filters72h.soloIncumplimientos ? "1" : "0"}`;
+    if (forceRefresh) res72hMemCache.delete(key);
+    const cached = forceRefresh ? null : res72hMemCache.get(key);
+    if (cached) {
+      setData(cached.data);
+      setError(cached.error);
+      setLoading72h(false);
+    } else {
+      setLoading72h(true);
+      setError(null);
+    }
+
+    const res = await fetchWithOfflineFallback(
+      `dash_indicadores_72h_${selectedMes}_${JSON.stringify({
+        osiIds: filters72h.osiIds,
+        empresaId: filters72h.empresaId,
+        facilitadorId: filters72h.facilitadorId,
+        estadoId: filters72h.estadoId,
+        soloIncumplimientos: filters72h.soloIncumplimientos,
+      })}`,
+      "dash_indicadores",
+      () => getIndicadoresCertificados72h(filters72h)
+    ).catch((err) => {
+      console.error("Error loading indicadores 3d:", err);
+      return null;
+    });
+
+    const newRes = res?.data.data ?? null;
+    const err = res?.data.error ?? null;
+    if (newRes) setData(newRes);
+    else if (!cached) setData(null);
+    if (!cached || err) setError(err);
+    res72hMemCache.set(key, { data: newRes || (cached?.data ?? null), error: err });
+    setLoading72h(false);
+  }, [activeTab, filterState, selectedMes]);
+
+  useEffect(() => {
+    fetch72h();
+  }, [fetch72h]);
+
+  // 3. Contratación de Facilitadores — only fetched when that tab is active
+  const fetchContratacion = useCallback(async (forceRefresh = false) => {
+    if (activeTab !== "contratacion") return;
+    const key = `${filterState.year}_${filterState.estadoId || "all"}`;
+    if (forceRefresh) contratacionMemCache.delete(key);
+    const cached = forceRefresh ? null : contratacionMemCache.get(key);
+    if (cached) {
+      setContratacion(cached.data);
+      setError(cached.error);
+      setLoadingContratacion(false);
+    } else {
+      setLoadingContratacion(true);
+      setError(null);
+    }
+
+    const res = await fetchWithOfflineFallback(
+      `dash_indicadores_contratacion_${filterState.year}_${filterState.estadoId || "all"}`,
+      "dash_indicadores",
+      () =>
+        getIndicadoresContratacionFacilitadores({
+          year: filterState.year,
+          estadoId: filterState.estadoId || undefined,
+        })
+    ).catch((err) => {
+      console.error("Error loading contratacion facilitadores:", err);
+      return null;
+    });
+
+    const newRes = res?.data.data ?? null;
+    const err = res?.data.error ?? null;
+    if (newRes) setContratacion(newRes);
+    else if (!cached) setContratacion(null);
+    if (!cached || err) setError(err);
+    contratacionMemCache.set(key, { data: newRes || (cached?.data ?? null), error: err });
+    setLoadingContratacion(false);
+  }, [activeTab, filterState.year, filterState.estadoId]);
+
+  useEffect(() => {
+    fetchContratacion();
+  }, [fetchContratacion]);
 
   const aggregates = data?.aggregates;
 
@@ -506,8 +523,8 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
                       Gestión mensual de OSIs
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      Recibidas por fecha de emisión de la OSI · programadas y
-                      ejecutadas por fecha de sesión · emisión por fecha de registro.
+                      Recibidas por fecha de emisión de la OSI · ejecutadas por fecha de
+                      culminación · arrastradas y pendientes para próximos meses.
                     </p>
                     <p className="text-[11px] text-gray-400 mt-1">
                       Los datos confiables comienzan en Ago {INDICADORES_START_YEAR};
@@ -560,30 +577,24 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
                         })
                       }
                     />
-                    <CarryPanel
-                      osisList={gestion.osisList}
-                      selectedMes={mesActual.mes}
-                      selectedMesLabel={mesActual.label}
-                      shellUrl={shellUrl}
-                    />
                   </>
                 )}
               </section>
             )}
 
-            {/* ── Vista 2: Certificados en 72 Horas ───────────────────── */}
+            {/* ── Vista 2: Certificados en 3 Días Hábiles ─────────────── */}
             {activeTab === "72h" && (
               <section className="space-y-4">
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-gray-900">
-                      Certificados emitidos en 72 horas {mesActual ? `· ${mesActual.label}` : ""}
+                      Certificados emitidos en 3 días hábiles {mesActual ? `· ${mesActual.label}` : ""}
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">
                       Mide si el registro del certificado en el sistema ocurre dentro de 3 días
-                      hábiles (72 horas laborables, excluyendo fines de semana y
-                      feriados venezolanos) tras la última fecha de ejecución. Se usa la
-                      fecha de registro (no editable), no la fecha de emisión escrita a mano.
+                      hábiles (excluyendo fines de semana y feriados venezolanos) tras la
+                      última fecha de ejecución. Se usa la fecha de registro (no editable),
+                      no la fecha de emisión escrita a mano.
                     </p>
                   </div>
                   <Link
@@ -607,7 +618,7 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
                     aggregates={aggregates}
                     rows={data.rows}
                     mesLabel={mesActual?.label}
-                    onRefresh={() => fetchData(true)}
+                    onRefresh={() => fetch72h(true)}
                   />
                 )}
               </section>
@@ -630,7 +641,7 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
                     selectedMes={selectedMes}
                     estadoIdFilter={filterState.estadoId}
                     onSelectMes={setSelectedMes}
-                    onRefresh={() => fetchData(true)}
+                    onRefresh={() => fetchContratacion(true)}
                   />
                 )}
               </section>

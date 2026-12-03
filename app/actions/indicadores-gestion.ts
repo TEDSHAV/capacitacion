@@ -97,6 +97,9 @@ function emptyBucket(mes: string, label: string): GestionMesIndicadores {
     mes,
     label,
     osisRecibidas: 0,
+    osisEjecutadasMes: 0,
+    osisArrastradas: 0,
+    osisPendientesProximosMeses: 0,
     osisRecibidasMesesPosteriores: 0,
     osisEjecutadasEnSuMes: 0,
     osisPendientes: 0,
@@ -162,42 +165,40 @@ export async function getIndicadoresGestionMensual(
   try {
     const supabase = await createClient();
     const { year } = filters;
-    const yearStart = `${year}-01-01`;
-    const yearEnd = `${year}-12-31`;
     const todayStr = toDateStr(new Date());
 
-    // ── 1. OSIs ───────────────────────────────────────────────────────────
-    const osis = await fetchAllPages<OsiRow>((from, to) => {
-      let q = supabase
-        .from("v_osi_formato_completo")
-        .select(
-          "id_osi, nro_osi, servicio, fecha_emision, fecha_inicio_real, fecha_fin_real, participantes_ejecucion, participantes_max_solped, id_empresa, id_estatus, nombre_empresa",
-        )
-        .ilike("tipo_servicio", "%capacitacion%")
-        .not("nro_osi", "ilike", "%PEN-%");
-      if (filters.empresaId) q = q.eq("id_empresa", filters.empresaId);
-      if (filters.estadoId)
-        q = q.eq("id_estado_direccion_ejecucion_efectiva", filters.estadoId);
-      return q.order("id_osi", { ascending: true }).range(from, to);
-    }, "v_osi_formato_completo");
+    // ── 1 & 2. OSIs + optional Facilitador filter in parallel ────────────
+    const [osis, assigned] = await Promise.all([
+      fetchAllPages<OsiRow>((from, to) => {
+        let q = supabase
+          .from("v_osi_formato_completo")
+          .select(
+            "id_osi, nro_osi, servicio, fecha_emision, fecha_inicio_real, fecha_fin_real, participantes_ejecucion, participantes_max_solped, id_empresa, id_estatus, nombre_empresa",
+          )
+          .ilike("tipo_servicio", "%capacitacion%")
+          .not("nro_osi", "ilike", "%PEN-%");
+        if (filters.empresaId) q = q.eq("id_empresa", filters.empresaId);
+        if (filters.estadoId)
+          q = q.eq("id_estado_direccion_ejecucion_efectiva", filters.estadoId);
+        return q.order("id_osi", { ascending: true }).range(from, to);
+      }, "v_osi_formato_completo"),
+      filters.facilitadorId
+        ? fetchAllPages<{ osi_id: number }>(
+            (from, to) =>
+              supabase
+                .from("facilitador_osi_assignments")
+                .select("osi_id")
+                .eq("facilitador_id", parseInt(filters.facilitadorId!, 10))
+                .eq("is_active", true)
+                .order("osi_id", { ascending: true })
+                .range(from, to),
+            "facilitador_osi_assignments",
+          )
+        : Promise.resolve(null),
+    ]);
 
-    // ── 2. Facilitador filter (OSI side) ─────────────────────────────────
-    // Resolved from the CURRENT active assignments, unlike the 72h indicator
-    // which filters by the facilitador who issued the certificate.
     let osiRows = osis;
-    if (filters.facilitadorId) {
-      const fid = parseInt(filters.facilitadorId, 10);
-      const assigned = await fetchAllPages<{ osi_id: number }>(
-        (from, to) =>
-          supabase
-            .from("facilitador_osi_assignments")
-            .select("osi_id")
-            .eq("facilitador_id", fid)
-            .eq("is_active", true)
-            .order("osi_id", { ascending: true })
-            .range(from, to),
-        "facilitador_osi_assignments",
-      );
+    if (assigned) {
       const assignedIds = new Set(assigned.map((a) => a.osi_id));
       osiRows = osiRows.filter((o) => o.id_osi != null && assignedIds.has(o.id_osi));
     }
@@ -206,18 +207,34 @@ export async function getIndicadoresGestionMensual(
       .map((o) => o.id_osi)
       .filter((v): v is number => v != null);
 
-    // ── 3. Sessions → planned / executed dates per OSI ───────────────────
-    const sesiones = await fetchChunkedIn<SesionRow>(
-      osiIds,
-      (chunk, from, to) =>
-        supabase
-          .from("osi_sesion")
-          .select("id_osi, fecha, fecha_ejecutada")
-          .in("id_osi", chunk)
-          .order("id", { ascending: true })
-          .range(from, to),
-      "osi_sesion",
-    );
+    // ── 3 & 4a. Sessions + ejecucion_osi in parallel ─────────────────────
+    const [sesiones, ejecucionRows] = await Promise.all([
+      fetchChunkedIn<SesionRow>(
+        osiIds,
+        (chunk, from, to) =>
+          supabase
+            .from("osi_sesion")
+            .select("id_osi, fecha, fecha_ejecutada")
+            .in("id_osi", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "osi_sesion",
+      ),
+      fetchChunkedIn<{
+        id: number;
+        nro_osi_secuencial: string | number | null;
+      }>(
+        osiIds,
+        (chunk, from, to) =>
+          supabase
+            .from("ejecucion_osi")
+            .select("id, nro_osi_secuencial")
+            .in("id", chunk)
+            .order("id", { ascending: true })
+            .range(from, to),
+        "ejecucion_osi",
+      ),
+    ]);
 
     const aggByOsi = new Map<number, SesionAgg>();
     for (const s of sesiones) {
@@ -245,36 +262,13 @@ export async function getIndicadoresGestionMensual(
       aggByOsi.set(s.id_osi, agg);
     }
 
-    // ── 4. Certified participants per OSI (replaces facilitador-uploaded  ─
-    //    attendance list). The old source (ejecucion_osi_participantes) was
-    //    unreliable — facilitadores don't always upload the list. Certificates
-    //    are the authoritative record of who actually attended and was
-    //    certified. We fetch ejecucion_osi to map id_osi → numeric nro_osi
-    //    (the key certificados.nro_osi stores), then fetch all active certs
-    //    for those OSIs (no year filter — an OSI planned in the selected
-    //    year may have certs issued in a different year).
+    // ── 4b. Certified participants & carnets per OSI ─────────────────────
     const numericOsiByOsiId = new Map<number, number>();
-    {
-      const ejecucionRows = await fetchChunkedIn<{
-        id: number;
-        nro_osi_secuencial: string | number | null;
-      }>(
-        osiIds,
-        (chunk, from, to) =>
-          supabase
-            .from("ejecucion_osi")
-            .select("id, nro_osi_secuencial")
-            .in("id", chunk)
-            .order("id", { ascending: true })
-            .range(from, to),
-        "ejecucion_osi",
-      );
-      for (const e of ejecucionRows) {
-        const seq = e.nro_osi_secuencial;
-        if (seq != null) {
-          const n = typeof seq === "number" ? seq : parseInt(String(seq), 10);
-          if (Number.isFinite(n)) numericOsiByOsiId.set(e.id, n);
-        }
+    for (const e of ejecucionRows) {
+      const seq = e.nro_osi_secuencial;
+      if (seq != null) {
+        const n = typeof seq === "number" ? seq : parseInt(String(seq), 10);
+        if (Number.isFinite(n)) numericOsiByOsiId.set(e.id, n);
       }
     }
     const numericOsis = Array.from(new Set(numericOsiByOsiId.values()));
@@ -338,52 +332,7 @@ export async function getIndicadoresGestionMensual(
       }
     }
 
-    // ── 5. Certificates issued during the selected year ──────────────────
-    const certs = await fetchAllPages<{
-      id: number;
-      fecha_emision: string | null;
-      id_participante: number | null;
-      nro_osi: number | null;
-    }>((from, to) => {
-      let q = supabase
-        .from("certificados")
-        .select("id, fecha_emision, id_participante, nro_osi")
-        .eq("is_active", true)
-        .gte("fecha_emision", yearStart)
-        .lte("fecha_emision", yearEnd);
-      if (filters.empresaId) q = q.eq("id_empresa", filters.empresaId);
-      if (filters.estadoId) q = q.eq("id_estado", filters.estadoId);
-      if (filters.facilitadorId) q = q.eq("id_facilitador", filters.facilitadorId);
-      return q.order("id", { ascending: true }).range(from, to);
-    }, "certificados");
-
-    // ── 6. Carnets (PVC) issued during the selected year ─────────────────
-    // carnets has no id_estado/id_facilitador, so those two filters are
-    // applied indirectly through the already-filtered certificate ids.
-    const certIds = new Set(certs.map((c) => c.id));
-    const needsCertJoin = !!(filters.estadoId || filters.facilitadorId);
-    const carnets = await fetchAllPages<{
-      id: number;
-      fecha_emision: string | null;
-      id_certificado: number | null;
-    }>((from, to) => {
-      let q = supabase
-        .from("carnets")
-        .select("id, fecha_emision, id_certificado")
-        .eq("is_active", true)
-        .gte("fecha_emision", yearStart)
-        .lte("fecha_emision", yearEnd);
-      if (filters.empresaId) q = q.eq("id_empresa", filters.empresaId);
-      return q.order("id", { ascending: true }).range(from, to);
-    }, "carnets");
-
-    const osiById = new Map<number, OsiRow>();
-    for (const o of osiRows) {
-      if (o.id_osi != null) osiById.set(o.id_osi, o);
-    }
-
-
-    // ── 7. Buckets & Metric OSI Details ──────────────────────────────────
+    // ── 5. Buckets & Metric OSI Details ──────────────────────────────────
     // Only build buckets for tracked months. The seguimiento system went
     // live in Ago 2026; months before that have no reliable session data, so
     // they're hidden entirely (matrix columns, carry panel, facilitadores).
@@ -482,10 +431,11 @@ export async function getIndicadoresGestionMensual(
         }
       }
 
-      // Skip OSIs whose planned month predates the tracking cutoff. Those
-      // legacy OSIs weren't followed through this app, so counting them as
-      // "rezagadas" / "arrastradas" in tracked months would be misleading.
-      if (!isMesTracked(mesPlanificado)) continue;
+      // Skip OSIs whose planned month predates the tracking cutoff (unless
+      // unscheduled and received within the tracked period). Those legacy OSIs
+      // weren't followed through this app, so counting them in tracked months
+      // would be misleading.
+      if (!isMesTracked(mesPlanificado) && !(!mesPlanificado && isMesTracked(mesRecepcion))) continue;
 
       // Execution date — only when EVERY session is marked as executed.
       // Legacy OSIs with no osi_sesion rows fall back to fecha_fin_real when
@@ -501,6 +451,40 @@ export async function getIndicadoresGestionMensual(
       // Multi-month courses start on time but finish later; they shouldn't
       // be flagged as "rezagadas" just because their last session spills over.
       const mesInicioEjecucion = monthKey(agg?.minEjecutada ?? fechaEjecucionFinal);
+
+      // Executed in the month (all OSIs completed in mesEjecucion, including carried-over)
+      if (mesEjecucion) {
+        const bExec = buckets.get(mesEjecucion);
+        if (bExec) {
+          bExec.osisEjecutadasMes += 1;
+          addOsiToMetric("ejecutadasMes", mesEjecucion, o);
+        }
+      }
+
+      // Per-month carry-in (arrastradas) and ending pending backlog (pendientesProximosMeses)
+      for (const b of meses) {
+        // Arrastradas del mes anterior: planned in an earlier tracked month and
+        // not yet executed when month `b.mes` started.
+        if (
+          mesPlanificado != null &&
+          isMesTracked(mesPlanificado) &&
+          mesPlanificado < b.mes &&
+          (mesEjecucion == null || mesEjecucion >= b.mes)
+        ) {
+          b.osisArrastradas += 1;
+          addOsiToMetric("arrastradas", b.mes, o);
+        }
+
+        // Pendientes para próximos meses: already in the pipeline by `b.mes`
+        // (planned <= b.mes or received <= b.mes) and still unexecuted at end of `b.mes`.
+        const inPipelineByMes =
+          (mesPlanificado != null && mesPlanificado <= b.mes) ||
+          (mesRecepcion != null && mesRecepcion <= b.mes);
+        if (inPipelineByMes && (mesEjecucion == null || mesEjecucion > b.mes)) {
+          b.osisPendientesProximosMeses += 1;
+          addOsiToMetric("pendientesProximosMeses", b.mes, o);
+        }
+      }
 
       if (mesPlanificado) {
         const b = buckets.get(mesPlanificado);
@@ -606,42 +590,11 @@ export async function getIndicadoresGestionMensual(
       }
     }
 
-    for (const c of certs) {
-      const mes = monthKey(c.fecha_emision);
-      if (!mes) continue;
-      const b = buckets.get(mes);
-      if (!b) continue;
-      b.certificadosEmitidos += 1;
-      if (c.nro_osi != null) {
-        const osiId = osiIdByNumeric.get(c.nro_osi);
-        const osi = osiId != null ? osiById.get(osiId) : null;
-        if (osi) {
-          addOsiToMetric("certificadosEmitidos", mes, osi);
-        }
-      }
-    }
-
-    for (const c of carnets) {
-      if (needsCertJoin && (c.id_certificado == null || !certIds.has(c.id_certificado))) {
-        continue;
-      }
-      const mes = monthKey(c.fecha_emision);
-      if (!mes) continue;
-      const b = buckets.get(mes);
-      if (b) b.pvcEmitidos += 1;
-      if (c.id_certificado != null) {
-        const osiId = certOsiIdMap.get(c.id_certificado);
-        const osi = osiId != null ? osiById.get(osiId) : null;
-        if (osi) {
-          addOsiToMetric("pvcEmitidos", mes, osi);
-        }
-      }
-    }
-
     // ── 8. Year totals ───────────────────────────────────────────────────
     const total = emptyBucket("total", "Total");
     for (const m of meses) {
       total.osisRecibidas += m.osisRecibidas;
+      total.osisEjecutadasMes += m.osisEjecutadasMes;
       total.osisRecibidasMesesPosteriores += m.osisRecibidasMesesPosteriores;
       total.osisEjecutadasEnSuMes += m.osisEjecutadasEnSuMes;
       total.osisPendientes += m.osisPendientes;
@@ -656,6 +609,16 @@ export async function getIndicadoresGestionMensual(
       total.pvc += m.pvc;
       total.certificadosEmitidos += m.certificadosEmitidos;
       total.pvcEmitidos += m.pvcEmitidos;
+    }
+    // Snapshot/carry-over totals must not double-count the same OSI across months:
+    // - arrastradas: unique OSIs carried over at any point in the year (matches metricOsis["arrastradas_total"])
+    // - pendientesProximosMeses: OSIs still pending at the end of the last tracked month
+    total.osisArrastradas = metricOsis["arrastradas_total"]?.length ?? 0;
+    const lastMesBucket = meses[meses.length - 1];
+    total.osisPendientesProximosMeses = lastMesBucket?.osisPendientesProximosMeses ?? 0;
+    if (lastMesBucket) {
+      metricOsis["pendientesProximosMeses_total"] =
+        metricOsis[`pendientesProximosMeses_${lastMesBucket.mes}`] ?? [];
     }
 
     const yearsDisponibles = Array.from(yearsSet)

@@ -27,15 +27,15 @@ type SortKey =
 
 const ESTADO_BADGE: Record<string, { label: string; cls: string }> = {
   dentro: {
-    label: "Dentro de 72h",
+    label: "Dentro de 3 días",
     cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
   },
   fuera: {
-    label: "Fuera de 72h",
+    label: "Emitidos fuera de 3 días",
     cls: "bg-red-50 text-red-700 border-red-200",
   },
   pendiente: {
-    label: "Demora en emisión",
+    label: "Pendiente por emitir",
     cls: "bg-amber-50 text-amber-700 border-amber-200",
   },
   pendiente_ejecucion: {

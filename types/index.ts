@@ -2144,6 +2144,12 @@ export interface GestionMesIndicadores {
   label: string;
   /** OSIs whose fecha_emision falls in this month. */
   osisRecibidas: number;
+  /** All OSIs whose execution finished in this month (includes carried-over OSIs). */
+  osisEjecutadasMes: number;
+  /** OSIs planned in an earlier month that were still unexecuted when this month began. */
+  osisArrastradas: number;
+  /** OSIs open at the end of this month, pending for next or any upcoming month. */
+  osisPendientesProximosMeses: number;
   /** Subset of osisRecibidas whose planned start date is in a subsequent month. */
   osisRecibidasMesesPosteriores: number;
   /** OSIs planned in this month AND executed within this same month. */

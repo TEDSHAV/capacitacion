@@ -39,20 +39,16 @@ export function exportIndicadoresToExcel({
     ["INDICADOR DE CALIDAD - PLANIFICACIÓN Y EJECUCIÓN DE CAPACITACIÓN"],
     [`${rangeFrom === rangeTo ? "MES EVALUADO" : "PERIODO EVALUADO"}: ${selectedMesLabel.toUpperCase()}`, `AÑO: ${data.year}`, `META ESTABLECIDA: ${metaPorcentaje}%`],
     [],
-    ["FACTORES A CONSIDERAR (PLANIFICACIÓN Y EJECUCIÓN)"],
+    ["FACTORES A CONSIDERAR (GESTIÓN MENSUAL DE OSIS)"],
     [
       "MES",
-      "OSIs PROGRAMADAS",
-      "EJECUTADAS EN SU MES",
-      "EJECUTADAS EN OTRO MES",
-      "PENDIENTES DE EJECUCIÓN",
-      "REZAGADAS EJECUTADAS ESTE MES",
-      "OSIs RECIBIDAS (FECHA EMISIÓN)",
+      "OSIs RECIBIDAS",
+      "OSIs EJECUTADAS",
+      "OSIs ARRASTRADAS",
+      "PENDIENTES PRÓX. MESES",
       "PARTICIPANTES ESTIMADOS (SOLPED/OSI)",
       "PARTICIPANTES CERTIFICADOS",
       "CARNETS PVC (CURSOS DEL MES)",
-      "CERTIFICADOS EMITIDOS EN EL MES",
-      "CARNETS EMITIDOS EN EL MES",
     ],
   ];
 
@@ -67,83 +63,70 @@ export function exportIndicadoresToExcel({
     const m = data.meses.find((item) => item.mes === mesKey);
     sheet1Data.push([
       nombre,
-      m ? m.osisPlanificadas : 0,
-      m ? m.osisEjecutadasEnSuMes : 0,
-      m ? m.osisEjecutadasOtroMes : 0,
-      m ? m.osisPendientes : 0,
-      m ? m.osisRezagadasEjecutadas : 0,
       m ? m.osisRecibidas : 0,
+      m ? m.osisEjecutadasMes : 0,
+      m ? m.osisArrastradas : 0,
+      m ? m.osisPendientesProximosMeses : 0,
       m ? m.participantesPlanificados : 0,
       m ? m.participantesLista : 0,
       m ? m.pvc : 0,
-      m ? m.certificadosEmitidos : 0,
-      m ? m.pvcEmitidos : 0,
     ]);
   });
 
   if (trackedIndices.length > 1) {
-    const t = sumMeses(
-      data.meses.filter((m) => inRange(m.mes)),
-      "Total"
-    );
+    const mesesRango = data.meses.filter((m) => inRange(m.mes));
+    const t = sumMeses(mesesRango, "Total");
+    const uniqueArrastradas = data.metricOsis
+      ? new Set(
+          mesesRango.flatMap(
+            (m) => data.metricOsis?.[`arrastradas_${m.mes}`]?.map((x) => x.id) ?? []
+          )
+        ).size
+      : t.osisArrastradas;
     sheet1Data.push([
       "TOTAL PERIODO",
-      t.osisPlanificadas,
-      t.osisEjecutadasEnSuMes,
-      t.osisEjecutadasOtroMes,
-      t.osisPendientes,
-      t.osisRezagadasEjecutadas,
       t.osisRecibidas,
+      t.osisEjecutadasMes,
+      uniqueArrastradas,
+      t.osisPendientesProximosMeses,
       t.participantesPlanificados,
       t.participantesLista,
       t.pvc,
-      t.certificadosEmitidos,
-      t.pvcEmitidos,
     ]);
   }
 
   sheet1Data.push([]);
   sheet1Data.push([
-    "NOTAS: Programadas = Ejecutadas en su mes + Ejecutadas en otro mes + Pendientes. " +
-      "Rezagadas: programadas en meses anteriores cuya ejecución inició tarde y culminó en este mes (cursos multi-mes iniciados a tiempo no cuentan). " +
-      "OSIs recibidas se cuentan por fecha de emisión de Negocios (población distinta). " +
-      "Participantes estimados (SOLPED/OSI), certificados y carnets corresponden a los cursos ejecutados en el mes, sin importar la fecha de emisión del documento. " +
-      "Las dos últimas columnas cuentan documentos por su propia fecha de emisión.",
+    "NOTAS: Recibidas se cuentan por fecha de emisión de la OSI. " +
+      "Ejecutadas incluye todas las OSIs culminadas en el mes (incluye arrastradas). " +
+      "Arrastradas: planificadas en meses anteriores y pendientes al iniciar el mes (el total muestra OSIs únicas). " +
+      "Pendientes próx. meses: OSIs abiertas al cierre del mes (el total refleja el cierre del último mes). " +
+      "Participantes estimados, certificados y carnets corresponden a las OSIs ejecutadas en el mes.",
   ]);
 
   sheet1Data.push([]);
   sheet1Data.push(["PLANIFICACIÓN Y EJECUCIÓN DE CURSOS (PORCENTAJES VS META)"]);
-  sheet1Data.push(["MES", "% EJECUTADOS EN SU MES", "% EJECUTADOS EN OTRO MES", "% PENDIENTES", "% PARTICIPANTES CERTIFICADOS", "META", "ESTADO VS META"]);
+  sheet1Data.push(["MES", "% EJECUTADAS", "% PEND. PRÓX. MESES", "% PARTICIPANTES CERTIFICADOS", "META", "ESTADO VS META"]);
 
   trackedIndices.forEach((idx) => {
     const nombre = MESES_NOMBRES[idx];
     const mesKey = `${data.year}-${String(idx + 1).padStart(2, "0")}`;
     const m = data.meses.find((item) => item.mes === mesKey);
     if (!m) {
-      sheet1Data.push([nombre, "0%", "0%", "0%", "0%", `${metaPorcentaje}%`, "Sin datos"]);
+      sheet1Data.push([nombre, "0%", "0%", "0%", `${metaPorcentaje}%`, "Sin datos"]);
       return;
     }
 
-    const baseCursos =
-      m.osisPlanificadas > 0
-        ? m.osisPlanificadas
-        : m.osisRecibidas > 0
-        ? m.osisRecibidas
-        : 0;
+    const baseCursos = m.osisEjecutadasMes + m.osisPendientesProximosMeses;
 
     const pctR =
       baseCursos > 0
-        ? Math.round((m.osisEjecutadasEnSuMes / baseCursos) * 100)
+        ? Math.round((m.osisEjecutadasMes / baseCursos) * 100)
         : 0;
 
     const pctP =
       baseCursos > 0
-        ? Math.round((m.osisPendientes / baseCursos) * 100)
-        : 0;
-
-    const pctO =
-      baseCursos > 0
-        ? Math.round((m.osisEjecutadasOtroMes / baseCursos) * 100)
+        ? Math.round((m.osisPendientesProximosMeses / baseCursos) * 100)
         : 0;
 
     const pctA =
@@ -159,7 +142,7 @@ export function exportIndicadoresToExcel({
           ? `CUMPLE (+${diffMeta}%)`
           : `BAJO META (${diffMeta}%)`;
 
-    sheet1Data.push([nombre, `${pctR}%`, `${pctO}%`, `${pctP}%`, `${pctA}%`, `${metaPorcentaje}%`, estadoMeta]);
+    sheet1Data.push([nombre, `${pctR}%`, `${pctP}%`, `${pctA}%`, `${metaPorcentaje}%`, estadoMeta]);
   });
 
   sheet1Data.push([]);
@@ -172,12 +155,12 @@ export function exportIndicadoresToExcel({
 
   if (aggregates72h) {
     sheet1Data.push([]);
-    sheet1Data.push(["CUMPLIMIENTO EN 72 HORAS - EMISIÓN DE CERTIFICADOS (" + selectedMesLabel.toUpperCase() + ")"]);
+    sheet1Data.push(["INDICADOR DE 3 DÍAS - EMISIÓN DE CERTIFICADOS (" + selectedMesLabel.toUpperCase() + ")"]);
     sheet1Data.push([
       "PLAZO",
       "OSIs EVALUADAS",
-      "A TIEMPO (<=72H)",
-      "DEMORADAS (>72H)",
+      "A TIEMPO (<=3 DÍAS)",
+      "DEMORADAS (>3 DÍAS)",
       "PENDIENTES",
       "% CUMPLIMIENTO",
       "PROMEDIO DÍAS HÁBILES",
