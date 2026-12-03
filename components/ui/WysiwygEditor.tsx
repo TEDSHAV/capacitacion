@@ -62,6 +62,7 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
   insertToken = null,
 }) => {
   const isInternalChange = useRef(false);
+  const isSettingContent = useRef(false);
   const lastSeqRef = useRef<number>(0);
 
   const initialContent =
@@ -97,7 +98,9 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
         style: `min-height: ${minHeight};`,
       },
     },
-    onUpdate: ({ editor: ed }) => {
+    onUpdate: ({ editor: ed, transaction }) => {
+      if (isSettingContent.current) return;
+      if (!transaction.docChanged) return;
       isInternalChange.current = true;
       onChange(ed.getHTML(), ed.getJSON() as Record<string, unknown>);
     },
@@ -120,7 +123,12 @@ export const WysiwygEditor: React.FC<WysiwygEditorProps> = ({
         : plainTextToHtml(html);
     const currentHtml = editor.getHTML();
     if (typeof incoming === "string" && incoming === currentHtml) return;
-    editor.commands.setContent(incoming, { emitUpdate: false });
+    isSettingContent.current = true;
+    try {
+      editor.commands.setContent(incoming, { emitUpdate: false });
+    } finally {
+      isSettingContent.current = false;
+    }
   }, [editor, html, json]);
 
   useEffect(() => {

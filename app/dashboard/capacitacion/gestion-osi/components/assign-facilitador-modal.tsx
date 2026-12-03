@@ -407,8 +407,13 @@ export default function AssignFacilitadorModal({
     if (!emailContext) return;
     const ctxMap = emailContextToMap(emailContext);
     const rendered = renderTemplateBoth(rawSubject, rawBody, ctxMap);
-    if (force || !userEditedSubject) setEmailSubject(rendered.subject);
-    if (force || !userEditedBody) setEmailBody(rendered.body);
+    const hasUnrendered = (s: string) => /\{\{\s*[a-zA-Z_][a-zA-Z0-9_]*\s*\}\}/.test(s);
+    if (force || !userEditedSubject || hasUnrendered(emailSubject)) {
+      setEmailSubject(rendered.subject);
+    }
+    if (force || !userEditedBody || hasUnrendered(emailBody)) {
+      setEmailBody(rendered.body);
+    }
   }
 
   // Re-render whenever emailContext, selectedTemplateId, or templateCache changes
