@@ -19,6 +19,15 @@ import type { SendMailInput, SendResult } from "@/types/email";
 import { isHtmlContent, htmlToPlainText, wrapEmailHtml } from "./html-utils";
 
 let _transporter: nodemailer.Transporter | null = null;
+let _noReplyTransporter: nodemailer.Transporter | null = null;
+
+function isNoReplyConfigured(): boolean {
+  return Boolean(
+    (process.env.MXROUTE_NOREPLY_SMTP_HOST || process.env.MXROUTE_SMTP_HOST) &&
+      process.env.MXROUTE_NOREPLY_SMTP_USER &&
+      process.env.MXROUTE_NOREPLY_SMTP_PASS,
+  );
+}
 
 function isConfigured(): boolean {
   return Boolean(
@@ -47,6 +56,27 @@ function getTransporter(): nodemailer.Transporter {
   return _transporter;
 }
 
+function getNoReplyTransporter(): nodemailer.Transporter {
+  if (_noReplyTransporter) return _noReplyTransporter;
+
+  const host = process.env.MXROUTE_NOREPLY_SMTP_HOST || process.env.MXROUTE_SMTP_HOST!;
+  const port = parseInt(
+    process.env.MXROUTE_NOREPLY_SMTP_PORT || process.env.MXROUTE_SMTP_PORT || "465",
+    10,
+  );
+  const user = process.env.MXROUTE_NOREPLY_SMTP_USER!;
+  const pass = process.env.MXROUTE_NOREPLY_SMTP_PASS!;
+
+  _noReplyTransporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+  });
+
+  return _noReplyTransporter;
+}
+
 function fromAddress(): string {
   const from = process.env.EMAIL_FROM!;
   const name = process.env.EMAIL_FROM_NAME || "Capacitación SHA";
@@ -68,7 +98,8 @@ function fromAddress(): string {
  * clients that prefer HTML.
  */
 export async function sendMail(input: SendMailInput): Promise<SendResult> {
-  if (!isConfigured()) {
+  const useNoReply = Boolean(input.useNoReplyTransporter && isNoReplyConfigured());
+  if (!useNoReply && !isConfigured()) {
     console.warn(
       "[email] MXroute no configurado, omitiendo envío (MXROUTE_SMTP_* / EMAIL_FROM faltan)",
     );
@@ -76,7 +107,7 @@ export async function sendMail(input: SendMailInput): Promise<SendResult> {
   }
 
   try {
-    const transporter = getTransporter();
+    const transporter = useNoReply ? getNoReplyTransporter() : getTransporter();
     const isRich = isHtmlContent(input.text);
     const html =
       input.html ||

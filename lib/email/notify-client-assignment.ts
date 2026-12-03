@@ -205,17 +205,19 @@ export async function notifyClientFacilitadorAssigned(
         ]
       : [];
 
-    // 6. Send email via sendMail (MXroute) as no-reply
+    // 6. Send email via sendMail (MXroute) using dedicated no-reply credentials
     const noReplyAddress =
-      process.env.EMAIL_NOREPLY_ADDRESS || "noreply@shadevenezuela.com.ve";
-    const noReplyFrom = process.env.EMAIL_NOREPLY_FROM
-      ? `"Capacitación SHA (No Responder)" <${process.env.EMAIL_NOREPLY_FROM}>`
-      : undefined;
+      process.env.EMAIL_NOREPLY_FROM ||
+      process.env.EMAIL_NOREPLY_ADDRESS ||
+      process.env.MXROUTE_NOREPLY_SMTP_USER ||
+      "noreply@capacitacion.shadevenezuela.com.ve";
+    const noReplyFrom = `"Capacitación SHA (No Responder)" <${noReplyAddress}>`;
 
     const sendRes = await sendMail({
       to: targetEmail,
       from: noReplyFrom,
       replyTo: noReplyAddress,
+      useNoReplyTransporter: true,
       subject: rendered.subject,
       text: rendered.body,
       attachments,

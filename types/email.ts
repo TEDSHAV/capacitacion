@@ -135,6 +135,8 @@ export interface SendMailInput {
     content: Buffer;
     contentType?: string;
   }>;
+  /** Use dedicated MXROUTE_NOREPLY_SMTP_* credentials when configured. */
+  useNoReplyTransporter?: boolean;
 }
 
 /**
