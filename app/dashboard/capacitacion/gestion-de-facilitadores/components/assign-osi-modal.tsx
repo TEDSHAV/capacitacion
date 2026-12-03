@@ -271,6 +271,13 @@ export default function AssignOSIModal({
           "asignacion_facilitador",
         );
         if (defaultTpl.data) {
+          setTemplateCache((prev) => ({
+            ...prev,
+            [def.id]: {
+              subject: defaultTpl.data!.subject,
+              body: defaultTpl.data!.body,
+            },
+          }));
           setEmailSubject(defaultTpl.data.subject);
           setEmailBody(defaultTpl.data.body);
           setUserEditedSubject(false);
@@ -396,15 +403,15 @@ export default function AssignOSIModal({
     if (force || !userEditedBody) setEmailBody(rendered.body);
   }
 
-  // Re-render whenever emailContext changes (e.g. after OSI switch)
-  // and we have a cached template.
+  // Re-render whenever emailContext, selectedTemplateId, or templateCache changes
+  // (e.g. after OSI switch or async template fetch).
   useEffect(() => {
     if (!emailContext || !selectedTemplateId) return;
     const tplId = parseInt(selectedTemplateId);
     const cached = templateCache[tplId];
     if (cached) reRenderFromTemplate(cached.subject, cached.body);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [emailContext]);
+  }, [emailContext, selectedTemplateId, templateCache]);
 
   const handleFileSelect = async (
     e: React.ChangeEvent<HTMLInputElement>,

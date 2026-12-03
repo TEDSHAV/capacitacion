@@ -301,6 +301,13 @@ export default function AssignFacilitadorModal({
         // Load the default template's subject/body once.
         const defaultTpl = await getDefaultEmailTemplate("asignacion_facilitador");
         if (defaultTpl.data) {
+          setTemplateCache((prev) => ({
+            ...prev,
+            [def.id]: {
+              subject: defaultTpl.data!.subject,
+              body: defaultTpl.data!.body,
+            },
+          }));
           setEmailSubject(defaultTpl.data.subject);
           setEmailBody(defaultTpl.data.body);
           setUserEditedSubject(false);
@@ -404,15 +411,15 @@ export default function AssignFacilitadorModal({
     if (force || !userEditedBody) setEmailBody(rendered.body);
   }
 
-  // Re-render whenever emailContext changes (e.g. after facilitador switch)
-  // and we have a cached template.
+  // Re-render whenever emailContext, selectedTemplateId, or templateCache changes
+  // (e.g. after facilitador switch or async template fetch).
   useEffect(() => {
     if (!emailContext || !selectedTemplateId) return;
     const tplId = parseInt(selectedTemplateId);
     const cached = templateCache[tplId];
     if (cached) reRenderFromTemplate(cached.subject, cached.body);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [emailContext]);
+  }, [emailContext, selectedTemplateId, templateCache]);
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
