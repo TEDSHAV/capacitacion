@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
+import { lockScroll } from "@/lib/ui/scroll-lock";
 
 interface DialogProps {
   open: boolean;
@@ -23,12 +24,12 @@ export function Dialog({
         onOpenChange(false);
       }
     };
-    if (open) {
-      document.body.style.overflow = "hidden";
-      window.addEventListener("keydown", handleKeyDown);
-    }
+    if (!open) return;
+
+    const unlock = lockScroll();
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.body.style.overflow = "unset";
+      unlock();
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [open, onOpenChange]);

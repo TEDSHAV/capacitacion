@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
   X,
   Search,
   Copy,
   Check,
-  Download,
   Calendar,
   Users,
   Award,
@@ -16,6 +15,7 @@ import {
 } from "lucide-react";
 import type { IndicadorOsiItem } from "@/types";
 import { OsiPreviewModal } from "@/components/osi/OsiPreviewModal";
+import { lockScroll } from "@/lib/ui/scroll-lock";
 
 /** "YYYY-MM-DD" → "DD/MM" */
 function shortDate(d: string | null) {
@@ -51,6 +51,20 @@ export default function IndicadorDetailModal({
   const [searchTerm, setSearchTerm] = useState("");
   const [copied, setCopied] = useState(false);
   const [previewOsi, setPreviewOsi] = useState<IndicadorOsiItem | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return lockScroll();
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || previewOsi) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, previewOsi, onClose]);
 
   const filteredItems = useMemo(() => {
     if (!searchTerm.trim()) return items;
@@ -98,53 +112,6 @@ export default function IndicadorDetailModal({
     }
   };
 
-  const handleExportCsv = () => {
-    const headers = [
-      "Nro OSI",
-      "Empresa",
-      "Curso",
-      "Fecha Emisión",
-      "Fecha Planificada",
-      "Fecha Ejecutada",
-      "Sesiones",
-      "Primera Sesión",
-      "Última Sesión",
-      "Part. Estimados (SOLPED/OSI)",
-      "Part. Certificados",
-      "Certificados",
-      "Carnets PVC",
-      "Estatus",
-    ];
-
-    const rows = filteredItems.map((item) => [
-      `"${item.nroOsi}"`,
-      `"${(item.empresa || "").replace(/"/g, '""')}"`,
-      `"${(item.servicio || "").replace(/"/g, '""')}"`,
-      `"${item.fechaEmision || ""}"`,
-      `"${item.fechaPlanificada || ""}"`,
-      `"${item.fechaEjecutada || ""}"`,
-      item.sesionesTotal,
-      `"${item.fechaPrimeraSesion || ""}"`,
-      `"${item.fechaUltimaSesion || ""}"`,
-      item.participantesPlanificados,
-      item.participantesCertificados,
-      item.certificadosCount,
-      item.carnetsCount,
-      `"${item.estatus || ""}"`,
-    ]);
-
-    const csvContent =
-      "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const safeTitle = title.replace(/[^a-zA-Z0-9]/g, "_").toLowerCase();
-    link.download = `detalle_${safeTitle}_${periodLabel.replace(/\s+/g, "_")}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
   if (!isOpen) return null;
 
   const isEmitidosMetric = metricKey === "certificadosEmitidos" || metricKey === "pvcEmitidos";
@@ -152,7 +119,7 @@ export default function IndicadorDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm overscroll-contain animate-in fade-in duration-150"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -233,16 +200,6 @@ export default function IndicadorDetailModal({
             </button>
 
             <button
-              onClick={handleExportCsv}
-              disabled={filteredItems.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 transition-colors shadow-sm disabled:opacity-50"
-              title="Descargar lista en CSV"
-            >
-              <Download className="w-3.5 h-3.5 text-gray-500" />
-              <span>CSV</span>
-            </button>
-
-            <button
               onClick={onClose}
               className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors ml-1"
             >
@@ -270,7 +227,7 @@ export default function IndicadorDetailModal({
         </div>
 
         {/* Content Table */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto overscroll-contain">
           {filteredItems.length === 0 ? (
             <div className="py-16 text-center">
               <p className="text-sm font-medium text-gray-500">
@@ -420,11 +377,7 @@ export default function IndicadorDetailModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-gray-100 bg-gray-50 flex items-center justify-between text-xs text-gray-500">
-          <div>
-            Haga clic en cualquier <span className="font-semibold text-sky-700">Nro OSI</span> para
-            ver el formato oficial de la OSI aquí mismo.
-          </div>
+        <div className="px-6 py-3 border-t border-gray-100 bg-gray-50 flex items-center justify-end text-xs text-gray-500">
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-700 font-medium hover:bg-gray-100 transition-colors shadow-sm"

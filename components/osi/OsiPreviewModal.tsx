@@ -144,7 +144,7 @@ export function OsiPreviewModal({
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-slate-200/50">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-6 bg-slate-200/50">
           {loading ? (
             <div className="flex flex-col items-center justify-center py-24 space-y-3 bg-white/70 rounded-2xl border border-slate-200/80 shadow-2xs max-w-md mx-auto my-12">
               <Loader2 className="w-8 h-8 animate-spin text-blue-600" />

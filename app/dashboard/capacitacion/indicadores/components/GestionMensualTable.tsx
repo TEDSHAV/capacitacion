@@ -225,44 +225,83 @@ export default function GestionMensualTable({
         const pendItems = data.metricOsis?.[`pendientesProximosMeses_${m.mes}`];
         if (!execItems && !pendItems) return null;
 
-        const parts: string[] = [];
-        if (execItems && execItems.length > 0) {
-          const delMes = execItems.filter((x) => x.fechaEmision?.slice(0, 7) === m.mes).length;
-          const anteriores = execItems.length - delMes;
-          parts.push(
-            `De las ${m.osisEjecutadasMes} ejecutadas: ${delMes} fueron emitidas en el mes y ${anteriores} venían de meses anteriores.`
+        const periodLabel = `${m.label} ${data.year}`;
+        const renderNum = (
+          count: number,
+          items: IndicadorOsiItem[],
+          title: string,
+          metricKey: string
+        ) => {
+          if (count <= 0 || items.length === 0 || !onSelectDetail) {
+            return <span>{count}</span>;
+          }
+          return (
+            <button
+              type="button"
+              onClick={() =>
+                onSelectDetail({
+                  title,
+                  periodLabel,
+                  items,
+                  metricKey,
+                })
+              }
+              className="px-1 py-0.5 rounded hover:bg-sky-200/70 text-sky-700 hover:text-sky-950 font-bold underline decoration-dotted underline-offset-2 transition-colors cursor-pointer"
+              title={`Ver ${items.length} OSI (${title})`}
+            >
+              {count}
+            </button>
           );
-        }
-        if (pendItems && pendItems.length > 0) {
-          const futuras = pendItems.filter(
-            (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes
-          ).length;
-          const sinFecha = pendItems.filter((x) => !x.fechaPlanificada).length;
-          const arrastradasSig = pendItems.filter((x) => {
+        };
+
+        const hasExec = Boolean(execItems && execItems.length > 0);
+        const hasPend = Boolean(pendItems && pendItems.length > 0);
+        if (!hasExec && !hasPend) return null;
+
+        const delMesItems = execItems?.filter((x) => x.fechaEmision?.slice(0, 7) === m.mes) ?? [];
+        const anterioresItems = execItems?.filter((x) => x.fechaEmision?.slice(0, 7) !== m.mes) ?? [];
+
+        const futurasItems =
+          pendItems?.filter((x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes) ?? [];
+        const sinFechaItems = pendItems?.filter((x) => !x.fechaPlanificada) ?? [];
+        const arrastradasSigItems =
+          pendItems?.filter((x) => {
             const mp = x.fechaPlanificada?.slice(0, 7);
             return !!mp && isMesTracked(mp) && mp <= m.mes;
-          }).length;
-          const prevUntracked = pendItems.length - futuras - sinFecha - arrastradasSig;
-          const pendDetails = [
-            `${arrastradasSig} pasan como pendiente del mes anterior al mes siguiente`,
-            `${futuras} están planificadas para meses posteriores`,
-            `${sinFecha} no tienen fecha planificada`,
-          ];
-          if (prevUntracked > 0) {
-            pendDetails.push(`${prevUntracked} provienen de meses previos al seguimiento`);
-          }
-          parts.push(
-            `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${pendDetails.join(", ")}.`
-          );
-        }
-        if (parts.length === 0) return null;
+          }) ?? [];
+        const prevUntrackedItems =
+          pendItems?.filter((x) => {
+            const mp = x.fechaPlanificada?.slice(0, 7);
+            return !!mp && !isMesTracked(mp) && mp <= m.mes;
+          }) ?? [];
 
         const [y, mm] = m.mes.split("-");
         const fullLabel = `${MESES_FULL[parseInt(mm, 10) - 1] || m.label.toUpperCase()} ${y}`;
 
         return (
-          <div className="px-5 py-2.5 bg-sky-50/70 border-t border-sky-100 text-xs text-sky-900 font-medium">
-            <span className="font-bold">Desglose {fullLabel}:</span> {parts.join(" ")}
+          <div className="px-5 py-2.5 bg-sky-50/70 border-t border-sky-100 text-xs text-sky-900 font-medium leading-relaxed">
+            <span className="font-bold">Desglose {fullLabel}:</span>{" "}
+            {hasExec && execItems && (
+              <span>
+                De las {renderNum(m.osisEjecutadasMes, execItems, "OSIs ejecutadas en el mes", "ejecutadasMes")} ejecutadas:{" "}
+                {renderNum(delMesItems.length, delMesItems, "Ejecutadas · Emitidas en el mes", "ejecutadasMes")} fueron emitidas en el mes y{" "}
+                {renderNum(anterioresItems.length, anterioresItems, "Ejecutadas · De meses anteriores", "ejecutadasMes")} venían de meses anteriores.{" "}
+              </span>
+            )}
+            {hasPend && pendItems && (
+              <span>
+                De las {renderNum(m.osisPendientesProximosMeses, pendItems, "OSIs pendientes para próximos meses", "pendientesProximosMeses")} pend. próx. mes:{" "}
+                {renderNum(arrastradasSigItems.length, arrastradasSigItems, "Pendientes · Pasan al mes siguiente", "pendientesProximosMeses")} pasan como pendiente del mes anterior al mes siguiente,{" "}
+                {renderNum(futurasItems.length, futurasItems, "Pendientes · Planificadas para meses posteriores", "pendientesProximosMeses")} están planificadas para meses posteriores,{" "}
+                {renderNum(sinFechaItems.length, sinFechaItems, "Pendientes · Sin fecha planificada", "pendientesProximosMeses")} no tienen fecha planificada
+                {prevUntrackedItems.length > 0 && (
+                  <>
+                    , {renderNum(prevUntrackedItems.length, prevUntrackedItems, "Pendientes · Previas al seguimiento", "pendientesProximosMeses")} provienen de meses previos al seguimiento
+                  </>
+                )}
+                .
+              </span>
+            )}
           </div>
         );
       })()}
