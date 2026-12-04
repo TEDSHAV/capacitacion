@@ -162,7 +162,6 @@ export async function getFacilitatorData(
         id,
         nombre_apellido,
         firma_id,
-        sha_signature_id,
         firmas!facilitadores_firma_id_fkey (
           id,
           nombre,
@@ -203,7 +202,7 @@ export async function getFacilitatorData(
       cargo: "Facilitador",
       firma: facilitatorFirma?.url_imagen,
       firma_id: data.firma_id,
-      sha_signature_id: data.sha_signature_id,
+      sha_signature_id: data.firma_id ?? undefined,
       signature_data: facilitatorFirma
         ? {
             id: facilitatorFirma.id,
