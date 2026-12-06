@@ -1989,6 +1989,39 @@ export interface ClienteFilterOptions {
   sedes: { id: number; nombre_sede: string }[];
 }
 
+export type ServicioTecnicoModulo =
+  | "iluminacion"
+  | "ruido"
+  | "monoxido"
+  | "vibracion"
+  | "ergonomia"
+  | "otro";
+
+export interface ClienteServicioTecnicoRow {
+  id: string;
+  modulo: ServicioTecnicoModulo;
+  evaluacion_id: string | null;
+  id_empresa: number;
+  id_sede: number | null;
+  id_ciudad: number | null;
+  codigo_evaluacion: string;
+  titulo: string;
+  osi: string;
+  sede_nombre: string;
+  fecha_medicion: string | null;
+  estado_evaluacion: string;
+  is_legacy: boolean;
+  pdf_updated_at: string;
+}
+
+export interface ClienteServiciosTecnicosFilters {
+  searchTerm?: string;
+  modulo?: ServicioTecnicoModulo;
+  sedeId?: number;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
 // ============================================================================
 // Indicadores de Certificados — plazo de 72 horas (3 días hábiles)
 // Measures whether certificate issuance (certificados.created_at, with

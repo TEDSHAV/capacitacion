@@ -1,7 +1,7 @@
-import { getClienteSession, getClienteMetrics, getClienteBatchesFiltered, getClienteFilterOptions, getClienteHiddenBatches } from "@/app/actions/cliente-portal";
+import { getClienteSession, getClienteMetrics, getClienteBatchesFiltered, getClienteFilterOptions, getClienteHiddenBatches, getClienteServiciosTecnicos } from "@/app/actions/cliente-portal";
 import { redirect } from "next/navigation";
 import { ClienteDashboardClient } from "./cliente-dashboard-client";
-import type { ClienteMetrics, ClienteBatchSummary, ClienteFilterOptions, HiddenBatchSummary } from "@/types";
+import type { ClienteMetrics, ClienteBatchSummary, ClienteFilterOptions, HiddenBatchSummary, ClienteServicioTecnicoRow } from "@/types";
 import { createClient } from "@/utils/supabase/server";
 import Image from "next/image";
 import { Building2 } from "lucide-react";
@@ -14,11 +14,12 @@ export default async function ClienteDashboardPage() {
     redirect("/portal/cliente/login");
   }
 
-  const [metricsResult, batchesResult, filterOptionsResult] =
+  const [metricsResult, batchesResult, filterOptionsResult, stReportsResult] =
     await Promise.all([
       getClienteMetrics(session.empresa_id),
       getClienteBatchesFiltered(session.empresa_id, { type: "all" }, 1, 10),
       getClienteFilterOptions(session.empresa_id),
+      getClienteServiciosTecnicos(session.empresa_id).catch(() => ({ data: [] as ClienteServicioTecnicoRow[] })),
     ]);
   const metrics: ClienteMetrics = metricsResult.data || {
     totalCertificates: 0,
@@ -30,6 +31,7 @@ export default async function ClienteDashboardPage() {
 
   const batches: ClienteBatchSummary[] = batchesResult.data || [];
   const initialTotalCount: number = batchesResult.totalCount || 0;
+  const initialStReports: ClienteServicioTecnicoRow[] = stReportsResult.data || [];
   console.log(`[DashboardPage] initialBatches nro_osi values:`, batches.map(b => b.nro_osi));
   const filterOptions: ClienteFilterOptions = filterOptionsResult.data || {
     courses: [],
@@ -88,6 +90,8 @@ export default async function ClienteDashboardPage() {
             <p className="text-gray-600 text-sm sm:text-base">
               {session.display_name
                 ? `Bienvenido, ${toTitleCase(session.display_name)}`
+                : initialStReports.length > 0
+                ? "Consulta de certificados, carnets e informes técnicos"
                 : "Consulta de certificados y carnets"}
             </p>
           </div>
@@ -103,6 +107,7 @@ export default async function ClienteDashboardPage() {
         showSedeFilter={!session.id_sede || (session.id_sede?.length ?? 0) > 1}
         showCiudadFilter={!session.id_sede}
         initialHiddenBatches={initialHiddenBatches}
+        initialStReports={initialStReports}
       />
     </div>
   );

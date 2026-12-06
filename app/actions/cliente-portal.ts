@@ -27,6 +27,9 @@ import type {
   HiddenBatchSummary,
   OrphanBatchSummary,
   EmpresaSedeOption,
+  ClienteServicioTecnicoRow,
+  ClienteServiciosTecnicosFilters,
+  ServicioTecnicoModulo,
 } from "@/types";
 
 // ─── Auth Helpers ───
@@ -1880,5 +1883,121 @@ export async function assignSedeToOrphanBatch(
   } catch (err) {
     console.error("Unexpected error in assignSedeToOrphanBatch:", err);
     return { success: false, error: "Error inesperado" };
+  }
+}
+
+// ─── Servicios Técnicos Reports (Client Portal) ───
+
+export async function getClienteServiciosTecnicos(
+  empresaId: number,
+  filters?: ClienteServiciosTecnicosFilters,
+): Promise<{ data: ClienteServicioTecnicoRow[]; error?: string }> {
+  if (!(await verifyClienteEmpresa(empresaId))) {
+    return { data: [], error: "No autorizado" };
+  }
+
+  try {
+    const sessionCityId = await getSessionCityId();
+    const sessionSedeIds = await getSessionSedeIds();
+    const supabase = await createAdminClient();
+
+    let query = supabase
+      .from("st_portal_cliente_reportes")
+      .select(
+        "id, modulo, evaluacion_id, id_empresa, id_sede, id_ciudad, codigo_evaluacion, titulo, osi, sede_nombre, fecha_medicion, estado_evaluacion, is_legacy, pdf_updated_at, empresa_sedes!left(nombre_sede)",
+      )
+      .eq("id_empresa", empresaId)
+      .eq("visible_cliente", true);
+
+    if (sessionSedeIds && sessionSedeIds.length > 0) {
+      query = query.in("id_sede", sessionSedeIds);
+    } else if (sessionCityId) {
+      query = query.eq("id_ciudad", sessionCityId);
+    }
+
+    if (filters?.modulo) {
+      query = query.eq("modulo", filters.modulo);
+    }
+    if (filters?.sedeId) {
+      query = query.eq("id_sede", filters.sedeId);
+    }
+    if (filters?.dateFrom) {
+      query = query.gte("fecha_medicion", filters.dateFrom);
+    }
+    if (filters?.dateTo) {
+      query = query.lte("fecha_medicion", filters.dateTo);
+    }
+
+    const { data, error } = await query
+      .order("fecha_medicion", { ascending: false, nullsFirst: false })
+      .order("pdf_updated_at", { ascending: false });
+
+    if (error) {
+      // Gracefully ignore missing-table errors so existing portals never break
+      const msg = String(error.message || "").toLowerCase();
+      if (
+        error.code === "42P01" ||
+        error.code === "PGRST205" ||
+        msg.includes("st_portal_cliente_reportes")
+      ) {
+        return { data: [] };
+      }
+      console.error("[getClienteServiciosTecnicos] Error:", error);
+      return { data: [], error: error.message };
+    }
+
+    interface PortalReporteDbRow {
+      id: string;
+      modulo: string;
+      evaluacion_id: string | null;
+      id_empresa: number;
+      id_sede: number | null;
+      id_ciudad: number | null;
+      codigo_evaluacion: string | null;
+      titulo: string | null;
+      osi: string | null;
+      sede_nombre: string | null;
+      fecha_medicion: string | null;
+      estado_evaluacion: string | null;
+      is_legacy: boolean | null;
+      pdf_updated_at: string;
+      empresa_sedes?: { nombre_sede?: string } | null;
+    }
+
+    let rows: ClienteServicioTecnicoRow[] = ((data || []) as unknown as PortalReporteDbRow[]).map((r) => {
+      const sedeInfo = r.empresa_sedes ?? null;
+      return {
+        id: String(r.id),
+        modulo: r.modulo as ServicioTecnicoModulo,
+        evaluacion_id: r.evaluacion_id ? String(r.evaluacion_id) : null,
+        id_empresa: Number(r.id_empresa),
+        id_sede: r.id_sede != null ? Number(r.id_sede) : null,
+        id_ciudad: r.id_ciudad != null ? Number(r.id_ciudad) : null,
+        codigo_evaluacion: r.codigo_evaluacion || "",
+        titulo: r.titulo || "Informe Técnico",
+        osi: r.osi || "",
+        sede_nombre: r.sede_nombre || sedeInfo?.nombre_sede || "",
+        fecha_medicion: r.fecha_medicion || null,
+        estado_evaluacion: r.estado_evaluacion || "emitida",
+        is_legacy: Boolean(r.is_legacy),
+        pdf_updated_at: r.pdf_updated_at,
+      };
+    });
+
+    if (filters?.searchTerm?.trim()) {
+      const q = filters.searchTerm.trim().toLowerCase();
+      rows = rows.filter(
+        (row) =>
+          row.titulo.toLowerCase().includes(q) ||
+          row.osi.toLowerCase().includes(q) ||
+          row.codigo_evaluacion.toLowerCase().includes(q) ||
+          row.sede_nombre.toLowerCase().includes(q),
+      );
+    }
+
+    return { data: rows };
+  } catch (err) {
+    console.warn("[getClienteServiciosTecnicos] Non-fatal error:", err);
+    return { data: [] };
   }
 }

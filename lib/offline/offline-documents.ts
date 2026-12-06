@@ -17,8 +17,8 @@ export interface OfflineDocumentMeta {
   url: string;
   /** Human-readable label (e.g. "Certificado #123 — Juan Pérez") */
   label: string;
-  /** Document type: certificate PDF, batch ZIP, etc. */
-  type: "certificate" | "batch-osi" | "batch-docs" | "carnet";
+  /** Document type: certificate PDF, batch ZIP, ST report, etc. */
+  type: "certificate" | "batch-osi" | "batch-docs" | "carnet" | "st-report";
   /** Entity ID (certificate ID, OSI number, etc.) */
   id: number | string;
   /** Timestamp when the document was cached */

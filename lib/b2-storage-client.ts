@@ -19,6 +19,26 @@ export const storage = new S3Client({
 
 export const STORAGE_BUCKET = process.env.B2_BUCKET_NAME || "calidad-documentos";
 
+/** Dedicated Backblaze B2 client for Servicios Técnicos (falls back to default B2_* if unset). */
+export const ST_STORAGE_BUCKET =
+  process.env.B2_ST_BUCKET_NAME || STORAGE_BUCKET;
+
+export function getStB2Storage(): S3Client {
+  const keyId = process.env.B2_ST_KEY_ID;
+  const appKey = process.env.B2_ST_APPLICATION_KEY;
+  if (keyId && appKey) {
+    return new S3Client({
+      region: process.env.B2_ST_REGION || process.env.B2_REGION || "us-east-005",
+      endpoint: `https://${process.env.B2_ST_ENDPOINT || process.env.B2_ENDPOINT!}`,
+      credentials: {
+        accessKeyId: keyId,
+        secretAccessKey: appKey,
+      },
+    });
+  }
+  return storage;
+}
+
 /** Prefix used for all email attachment objects in B2. */
 export const EMAIL_ATTACHMENT_PREFIX = "email-attachments/";
 

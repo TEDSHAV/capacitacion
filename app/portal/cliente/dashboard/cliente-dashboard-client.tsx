@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
-import { ClienteMetrics, ClienteBatchSummary, ClienteFilterOptions, ClienteCertificateFilters, ClienteCertificateRow, HiddenBatchSummary } from "@/types";
+import { ClienteMetrics, ClienteBatchSummary, ClienteFilterOptions, ClienteCertificateFilters, ClienteCertificateRow, HiddenBatchSummary, ClienteServicioTecnicoRow } from "@/types";
 import { getClienteCertificates, getClienteMetrics, getClienteBatchesFiltered, getClienteHiddenBatches } from "@/app/actions/cliente-portal";
 import { cachePortalData, getCachedPortalData, isCacheFresh } from "@/lib/offline/portal-data-cache";
 import { ClienteMetricsCards } from "./cliente-metrics";
@@ -9,7 +9,8 @@ import { ClienteFilters } from "./cliente-filters";
 import { ClienteBatches } from "./cliente-batches";
 import { ClientePagination } from "./cliente-pagination";
 import { ClientePendingBatches } from "./cliente-pending-batches";
-import { Loader2, FileSearch, WifiOff } from "lucide-react";
+import { ClienteServiciosTecnicos } from "./cliente-servicios-tecnicos";
+import { Loader2, FileSearch, WifiOff, GraduationCap, ShieldCheck } from "lucide-react";
 
 interface ClienteDashboardClientProps {
   empresaId: number;
@@ -20,6 +21,7 @@ interface ClienteDashboardClientProps {
   showSedeFilter?: boolean;
   showCiudadFilter?: boolean;
   initialHiddenBatches?: HiddenBatchSummary[];
+  initialStReports?: ClienteServicioTecnicoRow[];
 }
 
 const DEFAULT_FILTERS: ClienteCertificateFilters = {
@@ -35,7 +37,12 @@ export function ClienteDashboardClient({
   showSedeFilter = false,
   showCiudadFilter = false,
   initialHiddenBatches = [],
+  initialStReports = [],
 }: ClienteDashboardClientProps) {
+  const hasStReports = initialStReports.length > 0;
+  const [activeTab, setActiveTab] = useState<"capacitacion" | "servicios-tecnicos">(
+    "capacitacion",
+  );
   const [filters, setFilters] = useState<ClienteCertificateFilters>(DEFAULT_FILTERS);
   const [metrics, setMetrics] = useState<ClienteMetrics>(initialMetrics);
   const [batches, setBatches] = useState<ClienteBatchSummary[]>(initialBatches);
@@ -283,65 +290,122 @@ export function ClienteDashboardClient({
 
   return (
     <div className="space-y-8">
-      <ClienteMetricsCards metrics={metrics} />
+      {hasStReports && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab("capacitacion")}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              activeTab === "capacitacion"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
+            }`}
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>Capacitación</span>
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full font-bold ${
+                activeTab === "capacitacion"
+                  ? "bg-blue-500 text-white"
+                  : "bg-gray-100 text-gray-600"
+              }`}
+            >
+              {totalCount}
+            </span>
+          </button>
 
-      {(!isOnline || usingCachedBatches) && (
-        <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-sm">
-          <WifiOff className="w-4 h-4 shrink-0" />
-          <span>
-            {isOnline
-              ? "Mostrando datos en caché — algunas funciones pueden no estar disponibles."
-              : "Sin conexión — mostrando datos guardados. Los documentos descargados siguen disponibles."}
-          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab("servicios-tecnicos")}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+              activeTab === "servicios-tecnicos"
+                ? "bg-orange-600 text-white shadow-sm"
+                : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-50"
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Servicios Técnicos</span>
+            <span
+              className={`text-xs px-2 py-0.5 rounded-full font-bold ${
+                activeTab === "servicios-tecnicos"
+                  ? "bg-orange-500 text-white"
+                  : "bg-orange-50 text-orange-700"
+              }`}
+            >
+              {initialStReports.length}
+            </span>
+          </button>
         </div>
       )}
 
-      {hiddenBatches.length > 0 && (
-        <ClientePendingBatches batches={hiddenBatches} />
-      )}
-
-      <ClienteFilters
-        filters={filters}
-        onChange={handleFilterChange}
-        onClear={handleClearFilters}
-        options={filterOptions}
-        showSedeFilter={showSedeFilter}
-        showCiudadFilter={showCiudadFilter}
-      />
-
-      {loading ? (
-        <div className="flex flex-col items-center py-16 bg-white rounded-xl border border-gray-100">
-          <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
-          <p className="text-sm text-gray-500 mt-2">Cargando...</p>
-        </div>
-      ) : batches.length > 0 ? (
+      {hasStReports && activeTab === "servicios-tecnicos" ? (
+        <ClienteServiciosTecnicos
+          reports={initialStReports}
+          showSedeFilter={showSedeFilter}
+        />
+      ) : (
         <>
-          <ClienteBatches
-            batches={batches}
-            onToggleExpand={handleToggleExpand}
-            expandedOsi={expandedOsi}
-            expandedCertificates={expandedCertificates}
-            expandedLoading={expandedLoading}
-            title={hasActiveFilters ? "Lotes Encontrados" : "Últimos Lotes Emitidos"}
+          <ClienteMetricsCards metrics={metrics} />
+
+          {(!isOnline || usingCachedBatches) && (
+            <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-sm">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                {isOnline
+                  ? "Mostrando datos en caché — algunas funciones pueden no estar disponibles."
+                  : "Sin conexión — mostrando datos guardados. Los documentos descargados siguen disponibles."}
+              </span>
+            </div>
+          )}
+
+          {hiddenBatches.length > 0 && (
+            <ClientePendingBatches batches={hiddenBatches} />
+          )}
+
+          <ClienteFilters
+            filters={filters}
+            onChange={handleFilterChange}
+            onClear={handleClearFilters}
+            options={filterOptions}
+            showSedeFilter={showSedeFilter}
+            showCiudadFilter={showCiudadFilter}
           />
-          {totalCount > itemsPerPage && (
-            <ClientePagination
-              currentPage={currentPage}
-              totalCount={totalCount}
-              itemsPerPage={itemsPerPage}
-              onPageChange={setCurrentPage}
-            />
+
+          {loading ? (
+            <div className="flex flex-col items-center py-16 bg-white rounded-xl border border-gray-100">
+              <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+              <p className="text-sm text-gray-500 mt-2">Cargando...</p>
+            </div>
+          ) : batches.length > 0 ? (
+            <>
+              <ClienteBatches
+                batches={batches}
+                onToggleExpand={handleToggleExpand}
+                expandedOsi={expandedOsi}
+                expandedCertificates={expandedCertificates}
+                expandedLoading={expandedLoading}
+                title={hasActiveFilters ? "Lotes Encontrados" : "Últimos Lotes Emitidos"}
+              />
+              {totalCount > itemsPerPage && (
+                <ClientePagination
+                  currentPage={currentPage}
+                  totalCount={totalCount}
+                  itemsPerPage={itemsPerPage}
+                  onPageChange={setCurrentPage}
+                />
+              )}
+            </>
+          ) : (
+            <div className="bg-white border border-dashed border-gray-300 rounded-xl py-16 flex flex-col items-center justify-center">
+              <FileSearch className="w-12 h-12 text-gray-200 mb-4" />
+              <p className="text-gray-500">
+                {hasActiveFilters
+                  ? "No se encontraron lotes con los filtros aplicados."
+                  : "No hay certificados emitidos para esta empresa aún."}
+              </p>
+            </div>
           )}
         </>
-      ) : (
-        <div className="bg-white border border-dashed border-gray-300 rounded-xl py-16 flex flex-col items-center justify-center">
-          <FileSearch className="w-12 h-12 text-gray-200 mb-4" />
-          <p className="text-gray-500">
-            {hasActiveFilters
-              ? "No se encontraron lotes con los filtros aplicados."
-              : "No hay certificados emitidos para esta empresa aún."}
-          </p>
-        </div>
       )}
     </div>
   );
