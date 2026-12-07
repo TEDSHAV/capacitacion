@@ -15,7 +15,6 @@ import {
   ScanLine,
   Receipt,
   Layers,
-  Calendar,
 } from "lucide-react";
 import {
   uploadOSIAttachment,
@@ -25,19 +24,12 @@ import {
 import { compressImage } from "@/lib/image-compression.client";
 import { OSIAttachment } from "@/types";
 
-export interface SessionInfoOption {
-  nro_sesion: number;
-  fecha?: string | null;
-}
-
 interface AttachmentUploadSectionProps {
   osiId: number;
   facilitadorId: number;
   category: string;
   nroSesion?: number;
   sessionDate?: string | null;
-  availableSessions?: SessionInfoOption[];
-  onSessionChange?: (ses: number) => void;
   title: string;
   description: string;
   badge?: string;
@@ -73,8 +65,6 @@ export const AttachmentUploadSection = ({
   category,
   nroSesion,
   sessionDate,
-  availableSessions,
-  onSessionChange,
   title,
   description,
   badge,
@@ -95,17 +85,6 @@ export const AttachmentUploadSection = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState(false);
-
-  // Pre-upload session confirmation modal state
-  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
-  const [chosenSession, setChosenSession] = useState<number>(nroSesion ?? 1);
-
-  // Sync chosenSession whenever nroSesion prop changes
-  useEffect(() => {
-    if (nroSesion != null) {
-      setChosenSession(nroSesion);
-    }
-  }, [nroSesion]);
 
   useEffect(() => {
     if (uploadSuccess) {
@@ -238,13 +217,7 @@ export const AttachmentUploadSection = ({
     const fileArray = Array.from(files);
     e.target.value = "";
 
-    // If multi-session, show confirmation modal to verify target session
-    if (availableSessions && availableSessions.length > 1) {
-      setPendingFiles(fileArray);
-      setChosenSession(nroSesion ?? availableSessions[0].nro_sesion);
-      return;
-    }
-
+    // Upload directly to the active session card's nroSesion (no session selector to prevent confusion)
     executeUpload(fileArray, nroSesion ?? 1);
   };
 
@@ -267,121 +240,7 @@ export const AttachmentUploadSection = ({
   };
 
   return (
-    <>
-      {/* ─── Pre-Upload Session Target Confirmation Modal ─── */}
-      {pendingFiles && (
-        <div className="fixed inset-0 bg-slate-900/60 z-[70] flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden space-y-0">
-            {/* Modal Header */}
-            <div className="p-4 bg-gradient-to-r from-sky-50 to-blue-50/60 border-b border-sky-100 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shadow-xs">
-                  <Layers className="w-4 h-4" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900">
-                    Confirmar Sesión de Destino
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    Verifica a qué sesión corresponden estos archivos
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingFiles(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-md cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 space-y-4">
-              <div>
-                <span className="text-xs font-semibold text-slate-700 block mb-2">
-                  Selecciona la sesión a la que vas a cargar ({pendingFiles.length} archivo{pendingFiles.length > 1 ? "s" : ""}):
-                </span>
-                <div className="grid grid-cols-1 gap-2">
-                  {(availableSessions || []).map((s) => (
-                    <button
-                      key={s.nro_sesion}
-                      type="button"
-                      onClick={() => setChosenSession(s.nro_sesion)}
-                      className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                        chosenSession === s.nro_sesion
-                          ? "border-sky-500 bg-sky-50 text-sky-950 ring-2 ring-sky-300 font-bold"
-                          : "border-slate-200 hover:bg-slate-50 text-slate-700 font-medium"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold ${
-                            chosenSession === s.nro_sesion
-                              ? "bg-sky-600 text-white"
-                              : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {s.nro_sesion}
-                        </span>
-                        <span className="text-xs">Sesión {s.nro_sesion}</span>
-                      </div>
-                      {s.fecha && (
-                        <span className="text-[11px] text-slate-500 font-normal flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-slate-400" />
-                          {formatSessionDate(s.fecha)}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
-                  Archivos a subir:
-                </span>
-                <div className="max-h-24 overflow-y-auto space-y-0.5 text-[11px]">
-                  {pendingFiles.map((f, i) => (
-                    <div key={i} className="truncate text-slate-700">
-                      • {f.name} ({(f.size / 1024).toFixed(0)} KB)
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Actions */}
-            <div className="p-4 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setPendingFiles(null)}
-                className="h-10 text-xs text-slate-700 border-slate-300 hover:bg-white flex-1 cursor-pointer"
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="button"
-                onClick={() => {
-                  const filesToUpload = pendingFiles;
-                  const ses = chosenSession;
-                  setPendingFiles(null);
-                  if (onSessionChange && ses !== nroSesion) {
-                    onSessionChange(ses);
-                  }
-                  executeUpload(filesToUpload, ses);
-                }}
-                className="h-10 text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold flex-1 shadow-xs cursor-pointer"
-              >
-                Confirmar y Subir a Sesión {chosenSession}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="bg-white border border-gray-100 rounded-xl overflow-hidden shadow-sm">
+    <div className="bg-white border border-gray-100 rounded-xl overflow-hidden shadow-sm">
         <div className="p-3 sm:p-4 bg-gray-50/50 border-b border-gray-100 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
           <div>
             <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2 flex-wrap">
@@ -584,6 +443,5 @@ export const AttachmentUploadSection = ({
         )}
       </div>
     </div>
-  </>
-);
+  );
 };

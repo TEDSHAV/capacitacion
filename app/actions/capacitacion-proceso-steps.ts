@@ -802,38 +802,8 @@ export async function autoAdvanceEjecucionSteps(
         }
       }
 
-      // If the OSI has a single facilitator for all sessions, propagate completed attachment steps across all sessions
-      if (osiSingleFacilitador.has(osi.id_osi)) {
-        const ATTACHMENT_KEYS = ["lista_asistencia", "calificacion", "material_fotografico"];
-        for (const stepKey of ATTACHMENT_KEYS) {
-          let anyCompleted = false;
-          let completedAt: string | null = null;
-          for (const session of sessions) {
-            const sRec = osiStepsMap.get(session.nro_sesion)?.get(stepKey);
-            if (sRec?.completed) {
-              anyCompleted = true;
-              completedAt = sRec.completed_at || completedAt;
-              break;
-            }
-          }
-
-          if (anyCompleted) {
-            for (const session of sessions) {
-              const sRec = osiStepsMap.get(session.nro_sesion)?.get(stepKey);
-              if (!sRec?.completed) {
-                upserts.push({
-                  osi_id: osi.id_osi,
-                  nro_sesion: session.nro_sesion,
-                  phase: "ejecucion",
-                  step_key: stepKey,
-                  completed: true,
-                  completed_at: completedAt || todayStr,
-                });
-              }
-            }
-          }
-        }
-      }
+      // Attachment steps (lista_asistencia, calificacion, material_fotografico) are strictly
+      // per-session: each session requires its own supports uploaded from its session card.
 
       for (const session of sessions) {
         const nroSesion = session.nro_sesion;
@@ -1287,39 +1257,15 @@ export async function getListaAsistenciaInfo(
     }
 
     if (nroSesion != null) {
-      // Check if this OSI has a single facilitator assigned to all sessions (nro_sesion is null)
-      let isAllSessionsAssignment = false;
-      const { data: allSesAssignment } = await admin
-        .from("facilitador_osi_assignments")
-        .select("id")
-        .eq("osi_id", osiId)
-        .eq("is_active", true)
-        .is("nro_sesion", null)
-        .limit(1);
-      isAllSessionsAssignment = !!allSesAssignment && allSesAssignment.length > 0;
-
-      // Only filter by nro_sesion if not assigned to all sessions
-      if (!isAllSessionsAssignment) {
+      // Include rows explicitly tagged for this session; for session 1 also include legacy NULL rows
+      if (nroSesion === 1) {
         filesQuery = filesQuery.or(`nro_sesion.eq.${nroSesion},nro_sesion.is.null`);
+      } else {
+        filesQuery = filesQuery.eq("nro_sesion", nroSesion);
       }
     }
 
-    let { data: files, error: filesError } = await filesQuery.order("created_at", { ascending: false });
-
-    // Fallback: if session-specific query returned 0 files, check if files exist for the OSI in general
-    if ((!files || files.length === 0) && nroSesion != null) {
-      let fallbackQuery = admin
-        .from("ejecucion_osi_asistencia")
-        .select("*")
-        .eq("osi_id", osiId);
-      if (category) {
-        fallbackQuery = fallbackQuery.eq("category", category);
-      }
-      const { data: fallbackFiles } = await fallbackQuery.order("created_at", { ascending: false });
-      if (fallbackFiles && fallbackFiles.length > 0) {
-        files = fallbackFiles;
-      }
-    }
+    const { data: files, error: filesError } = await filesQuery.order("created_at", { ascending: false });
 
     if (filesError) {
       console.error("Error fetching asistencia files:", filesError);
@@ -1375,7 +1321,7 @@ export async function toggleAttachmentReceived(
     // Find the active assignment for this OSI (and optionally a specific session)
     let findQuery = admin
       .from("facilitador_osi_assignments")
-      .select("id, attachment_received, nro_sesion")
+      .select("id, facilitador_id, attachment_received, nro_sesion, assigned_by, source")
       .eq("osi_id", osiId)
       .eq("is_active", true);
 
@@ -1392,7 +1338,7 @@ export async function toggleAttachmentReceived(
     if (!assignment && nroSesion != null) {
       const { data: fallback } = await admin
         .from("facilitador_osi_assignments")
-        .select("id, attachment_received, nro_sesion")
+        .select("id, facilitador_id, attachment_received, nro_sesion, assigned_by, source")
         .eq("osi_id", osiId)
         .eq("is_active", true)
         .is("nro_sesion", null)
@@ -1407,6 +1353,76 @@ export async function toggleAttachmentReceived(
 
     if (!assignment) {
       return { success: false, error: "No hay facilitador asignado a esta OSI" };
+    }
+
+    // If toggling a specific session on a multi-session OSI whose assignment is still
+    // all-sessions (nro_sesion === null), split into per-session rows so only nroSesion
+    // is marked received and other sessions remain unaffected.
+    if (nroSesion != null && assignment.nro_sesion === null) {
+      const [{ data: osiSesRows }, { data: osiRow }] = await Promise.all([
+        admin.from("osi_sesion").select("nro_sesion").eq("id_osi", osiId),
+        admin
+          .from("v_osi_formato_completo")
+          .select("sesiones_programadas, sesiones_solped")
+          .eq("id_osi", osiId)
+          .maybeSingle(),
+      ]);
+      const totalSessionCount = Math.max(
+        osiSesRows?.length || 0,
+        osiRow?.sesiones_solped || 0,
+        Array.isArray(osiRow?.sesiones_programadas) ? osiRow.sesiones_programadas.length : 0,
+        1,
+      );
+
+      if (totalSessionCount > 1) {
+        const currentlyReceived = !!assignment.attachment_received;
+        const newReceived = !currentlyReceived;
+        const nowIso = new Date().toISOString();
+
+        const { error: splitUpdateErr } = await admin
+          .from("facilitador_osi_assignments")
+          .update({
+            nro_sesion: nroSesion,
+            attachment_received: newReceived,
+            attachment_received_at: newReceived ? nowIso : null,
+            attachment_received_by: newReceived ? userId : null,
+            updated_at: nowIso,
+          })
+          .eq("id", assignment.id);
+
+        if (splitUpdateErr) {
+          console.error("Error splitting assignment on toggleAttachmentReceived:", splitUpdateErr);
+          return { success: false, error: "Error al actualizar el estado" };
+        }
+
+        const otherRows = [];
+        for (let s = 1; s <= totalSessionCount; s++) {
+          if (s !== nroSesion) {
+            otherRows.push({
+              osi_id: osiId,
+              facilitador_id: assignment.facilitador_id,
+              nro_sesion: s,
+              is_active: true,
+              attachment_received: currentlyReceived,
+              attachment_received_at: currentlyReceived ? nowIso : null,
+              attachment_received_by: currentlyReceived ? userId : null,
+              assigned_by: assignment.assigned_by,
+              source: assignment.source || "direct",
+            });
+          }
+        }
+
+        if (otherRows.length > 0) {
+          const { error: splitInsertErr } = await admin
+            .from("facilitador_osi_assignments")
+            .insert(otherRows);
+          if (splitInsertErr) {
+            console.error("Error inserting sibling session rows on toggleAttachmentReceived:", splitInsertErr);
+          }
+        }
+
+        return { success: true, attachment_received: newReceived };
+      }
     }
 
     const currentlyReceived = !!assignment.attachment_received;

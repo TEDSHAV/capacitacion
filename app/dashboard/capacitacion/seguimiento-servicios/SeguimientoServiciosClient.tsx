@@ -636,9 +636,9 @@ export default function SeguimientoServiciosClient({
           }
         }
 
-        // If toggling lista_asistencia, also toggle the per-OSI attachment_received flag
+        // If toggling lista_asistencia, also toggle the session's attachment_received flag
         if (stepKey === "lista_asistencia" && result.completed) {
-          await toggleAttachmentReceived(osiId);
+          await toggleAttachmentReceived(osiId, nroSesion);
         }
       }
     },

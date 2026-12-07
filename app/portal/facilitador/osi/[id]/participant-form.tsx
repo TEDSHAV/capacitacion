@@ -274,7 +274,7 @@ export const ParticipantForm = ({
   const initialList: Participant[] =
     participantsBySession[defaultInitialSession] && participantsBySession[defaultInitialSession].length > 0
       ? participantsBySession[defaultInitialSession]
-      : initialParticipants.length > 0
+      : sessionCount <= 1 && initialParticipants.length > 0
       ? initialParticipants.map((p) => {
           const rawScore =
             p.score !== "" && p.score != null && Number(p.score) > 0
@@ -394,13 +394,13 @@ export const ParticipantForm = ({
     }
   }, [success]);
 
-  // Helper to refresh attachment counts for the OSI so completedSteps & summary cards are accurate
+  // Helper to refresh attachment counts for the active session so completedSteps & summary cards are accurate
   const refreshAttachmentCounts = useCallback(async () => {
     try {
       const [asistenciaRes, califRes, photoRes, allRes] = await Promise.all([
-        getOSIAttachments(osiId, facilitadorId, "lista_asistencia"),
-        getOSIAttachments(osiId, facilitadorId, "hoja_calificacion"),
-        getOSIAttachments(osiId, facilitadorId, "material_fotografico"),
+        getOSIAttachments(osiId, facilitadorId, "lista_asistencia", selectedSession),
+        getOSIAttachments(osiId, facilitadorId, "hoja_calificacion", selectedSession),
+        getOSIAttachments(osiId, facilitadorId, "material_fotografico", selectedSession),
         getOSIAttachments(osiId, facilitadorId),
       ]);
       if (asistenciaRes.data) setAttendanceCount(asistenciaRes.data.length);
@@ -410,7 +410,7 @@ export const ParticipantForm = ({
     } catch (err) {
       console.error("[ParticipantForm] Error fetching attachment counts:", err);
     }
-  }, [osiId, facilitadorId]);
+  }, [osiId, facilitadorId, selectedSession]);
 
   useEffect(() => {
     refreshAttachmentCounts();
@@ -423,20 +423,10 @@ export const ParticipantForm = ({
     }
   }, [activeStep, refreshAttachmentCounts]);
 
-  const availableSessionsWithDates = useMemo(() => {
-    return selectableSessionsList.map((n) => {
-      const match = sessionsInfo?.find((s) => s.nro_sesion === n);
-      return {
-        nro_sesion: n,
-        fecha: match?.fecha || null,
-      };
-    });
-  }, [selectableSessionsList, sessionsInfo]);
-
   const getSessionStats = useCallback(
     (n: number) => {
       const forSes =
-        selectableSessionsList.length > 1
+        sessionCount > 1 || selectableSessionsList.length > 1
           ? allAttachments.filter((a) => a.nro_sesion === n || (n === 1 && a.nro_sesion == null))
           : allAttachments.filter((a) => a.nro_sesion === n || a.nro_sesion == null);
       const asist = forSes.filter((a) => a.category === "lista_asistencia").length;
@@ -444,7 +434,7 @@ export const ParticipantForm = ({
       const fotos = forSes.filter((a) => a.category === "material_fotografico").length;
       return { asist, calif, fotos, total: forSes.length };
     },
-    [allAttachments, selectableSessionsList],
+    [allAttachments, sessionCount, selectableSessionsList.length],
   );
 
   const renderSessionHeader = (categoryLabel: string) => {
@@ -1465,8 +1455,6 @@ export const ParticipantForm = ({
                 category="lista_asistencia"
                 nroSesion={selectedSession}
                 sessionDate={sessionsInfo?.find((s) => s.nro_sesion === selectedSession)?.fecha}
-                availableSessions={availableSessionsWithDates}
-                onSessionChange={handleSelectSession}
                 title="Lista de Asistencia Física"
                 description="Formatos JPG, PNG o PDF."
                 badge="Requerido"
@@ -1593,8 +1581,6 @@ export const ParticipantForm = ({
                 category="hoja_calificacion"
                 nroSesion={selectedSession}
                 sessionDate={sessionsInfo?.find((s) => s.nro_sesion === selectedSession)?.fecha}
-                availableSessions={availableSessionsWithDates}
-                onSessionChange={handleSelectSession}
                 title="Hoja de Calificación Física"
                 description="Formatos JPG, PNG o PDF con las notas y firmas físicas."
                 badge={hasDigitalEvaluation ? "Opcional (Digital)" : "Opcional"}
@@ -2222,8 +2208,6 @@ export const ParticipantForm = ({
                 category="material_fotografico"
                 nroSesion={selectedSession}
                 sessionDate={sessionsInfo?.find((s) => s.nro_sesion === selectedSession)?.fecha}
-                availableSessions={availableSessionsWithDates}
-                onSessionChange={handleSelectSession}
                 title="Registro Fotográfico de la Actividad"
                 description="Fotos de la sesión, facilitador y participantes"
                 badge={photoCount > 0 ? `${photoCount} Cargada(s)` : undefined}
