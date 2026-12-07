@@ -785,17 +785,14 @@ export default function IndicadorCalidadPdfDocument({
         <View style={styles.table}>
           {/* Sub-Header */}
           <View style={styles.tableRow}>
-            <View style={[styles.thSub, { width: "18%" }]}>
+            <View style={[styles.thSub, { width: "24%" }]}>
               <Text>MES</Text>
             </View>
-            <View style={[styles.thSub, { width: "27%" }]}>
+            <View style={[styles.thSub, { width: "38%" }]}>
               <Text>% EJECUTADAS</Text>
             </View>
-            <View style={[styles.thSub, { width: "27%" }]}>
+            <View style={[styles.thSub, { width: "38%" }]}>
               <Text>% PENDIENTES</Text>
-            </View>
-            <View style={[styles.thSub, { width: "28%" }]}>
-              <Text>{`ESTADO CURSOS (${metaPorcentaje}%)`}</Text>
             </View>
           </View>
 
@@ -812,42 +809,17 @@ export default function IndicadorCalidadPdfDocument({
 
             const pctP = baseCursos > 0 ? 100 - pctR : 0;
 
-            const diffMeta = pctR - metaPorcentaje;
-            const cumpleMeta = baseCursos > 0 && pctR >= metaPorcentaje;
-            const estadoMetaText =
-              baseCursos === 0
-                ? "Sin datos"
-                : cumpleMeta
-                  ? `CUMPLE (${diffMeta >= 0 ? `+${diffMeta}%` : `${diffMeta}%`})`
-                  : `BAJO META (${diffMeta}%)`;
-
             return (
               <View
                 key={`p-${m.mes}`}
                 style={isSelected ? styles.tableRowHighlighted : styles.table2Row}
               >
-                <Text style={[styles.td2Mes, { width: "18%" }]}>{nombreMes}</Text>
-                <Text style={[styles.td2Pct, { width: "27%" }]}>
+                <Text style={[styles.td2Mes, { width: "24%" }]}>{nombreMes}</Text>
+                <Text style={[styles.td2Pct, { width: "38%" }]}>
                   {baseCursos > 0 ? `${pctR}% (${m.osisEjecutadasMes}/${baseCursos})` : "—"}
                 </Text>
-                <Text style={[styles.td2Pct, { width: "27%" }]}>
+                <Text style={[styles.td2Pct, { width: "38%" }]}>
                   {baseCursos > 0 ? `${pctP}% (${m.osisPendientesProximosMeses}/${baseCursos})` : "—"}
-                </Text>
-                <Text
-                  style={[
-                    styles.td2Meta,
-                    {
-                      width: "28%",
-                      color:
-                        baseCursos === 0
-                          ? "#64748b"
-                          : cumpleMeta
-                            ? "#15803d"
-                            : "#b91c1c",
-                    },
-                  ]}
-                >
-                  {estadoMetaText}
                 </Text>
               </View>
             );
