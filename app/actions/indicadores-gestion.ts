@@ -135,11 +135,13 @@ type SesionRow = {
   id_osi: number;
   fecha: string | null;
   fecha_ejecutada: string | null;
+  fecha_reagendada: string | null;
 };
 
 type SesionAgg = {
   minFecha: string | null;
   maxFecha: string | null;
+  maxReagendada: string | null;
   lastUnexecutedFecha: string | null;
   total: number;
   ejecutadas: number;
@@ -214,7 +216,7 @@ export async function getIndicadoresGestionMensual(
         (chunk, from, to) =>
           supabase
             .from("osi_sesion")
-            .select("id_osi, fecha, fecha_ejecutada")
+            .select("id_osi, fecha, fecha_ejecutada, fecha_reagendada")
             .in("id_osi", chunk)
             .order("id", { ascending: true })
             .range(from, to),
@@ -240,11 +242,16 @@ export async function getIndicadoresGestionMensual(
     for (const s of sesiones) {
       const agg =
         aggByOsi.get(s.id_osi) ??
-        { minFecha: null, maxFecha: null, lastUnexecutedFecha: null, total: 0, ejecutadas: 0, maxEjecutada: null, minEjecutada: null };
+        { minFecha: null, maxFecha: null, maxReagendada: null, lastUnexecutedFecha: null, total: 0, ejecutadas: 0, maxEjecutada: null, minEjecutada: null };
       agg.total += 1;
       if (s.fecha) {
         if (!agg.minFecha || s.fecha < agg.minFecha) agg.minFecha = s.fecha;
         if (!agg.maxFecha || s.fecha > agg.maxFecha) agg.maxFecha = s.fecha;
+      }
+      if (s.fecha_reagendada) {
+        if (!agg.maxReagendada || s.fecha_reagendada > agg.maxReagendada) {
+          agg.maxReagendada = s.fecha_reagendada;
+        }
       }
       if (s.fecha_ejecutada) {
         agg.ejecutadas += 1;
@@ -376,6 +383,7 @@ export async function getIndicadoresGestionMensual(
         servicio: o.servicio?.trim() || "—",
         fechaEmision: o.fecha_emision,
         fechaPlanificada: fechaPlanificadaDisplay,
+        fechaReagendada: agg?.maxReagendada ?? null,
         fechaEjecutada: fechaEjecucionFinal,
         participantesPlanificados: o.participantes_ejecucion ?? o.participantes_max_solped ?? 0,
         participantesCertificados: certCountByOsi.get(osiId) ?? 0,

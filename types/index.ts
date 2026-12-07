@@ -2229,6 +2229,7 @@ export interface IndicadorOsiItem {
   servicio: string;
   fechaEmision: string | null;
   fechaPlanificada: string | null;
+  fechaReagendada?: string | null;
   fechaEjecutada: string | null;
   participantesPlanificados: number;
   participantesCertificados: number;
