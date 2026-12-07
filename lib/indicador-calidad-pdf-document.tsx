@@ -13,7 +13,7 @@ import {
 } from "@react-pdf/renderer";
 import type { GestionMensualResponse, GestionMesIndicadores, IndicadoresAggregates } from "@/types";
 import { INDICADORES_START_MES, isMesTracked, trackedMonthIndicesForYear } from "@/lib/indicadores-cutoff";
-import { sumMeses } from "@/lib/indicadores-range";
+import { computeMonthDesgloseBreakdown, sumMeses } from "@/lib/indicadores-range";
 
 interface Props {
   data: GestionMensualResponse;
@@ -738,23 +738,37 @@ export default function IndicadorCalidadPdfDocument({
         {(() => {
           if (fullMonths.length === 0) return null;
           const m = fullMonths[fullMonths.length - 1];
-          const execItems = data.metricOsis?.[`ejecutadasMes_${m.mes}`];
-          const pendItems = data.metricOsis?.[`pendientesProximosMeses_${m.mes}`];
-          if (!execItems && !pendItems) return null;
+          const {
+            execItems,
+            pendItems,
+            mismasMesPendItems,
+            futurasItems,
+            prevPeriodItems,
+            allPrevExecuted,
+          } = computeMonthDesgloseBreakdown(m.mes, data.metricOsis);
+          if (execItems.length === 0 && pendItems.length === 0 && prevPeriodItems.length === 0) {
+            return null;
+          }
 
           const parts: string[] = [];
-          if (execItems && execItems.length > 0) {
+          if (execItems.length > 0 || prevPeriodItems.length > 0) {
+            const prevPhrase =
+              prevPeriodItems.length > 0
+                ? allPrevExecuted
+                  ? prevPeriodItems.length === 1
+                    ? " y 1 se ejecutó en un mes anterior a su emisión"
+                    : ` y ${prevPeriodItems.length} se ejecutaron en meses anteriores a su emisión`
+                  : prevPeriodItems.length === 1
+                    ? " y 1 corresponde a un período previo a su emisión"
+                    : ` y ${prevPeriodItems.length} corresponden a períodos previos a su emisión`
+                : "";
             parts.push(
-              `De las ${m.osisRecibidas} recibidas en el mes, ${m.osisEjecutadasMes} se ejecutaron en el mismo mes.`
+              `De las ${m.osisRecibidas} recibidas en el mes, ${m.osisEjecutadasMes} se ejecutaron en el mismo mes${prevPhrase}.`
             );
           }
-          if (pendItems && pendItems.length > 0) {
-            const futuras = pendItems.filter(
-              (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes
-            ).length;
-            const mismasMes = pendItems.length - futuras;
+          if (pendItems.length > 0) {
             parts.push(
-              `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${mismasMes} quedaron pendientes del mes y ${futuras} están planificadas para meses posteriores.`
+              `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${mismasMesPendItems.length} quedaron pendientes del mes y ${futurasItems.length} están planificadas para meses posteriores.`
             );
           }
           if (parts.length === 0) return null;

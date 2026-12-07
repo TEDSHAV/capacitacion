@@ -1,6 +1,7 @@
 "use client";
 
 import type { GestionMesIndicadores, GestionMensualResponse, IndicadorOsiItem } from "@/types";
+import { computeMonthDesgloseBreakdown } from "@/lib/indicadores-range";
 
 const MESES_FULL = [
   "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
@@ -220,9 +221,19 @@ export default function GestionMensualTable({
       {(() => {
         const m = data.meses.find((x) => x.mes === selectedMes);
         if (!m) return null;
-        const execItems = data.metricOsis?.[`ejecutadasMes_${m.mes}`];
-        const pendItems = data.metricOsis?.[`pendientesProximosMeses_${m.mes}`];
-        if (!execItems && !pendItems) return null;
+        const {
+          recibidasItems,
+          execItems,
+          pendItems,
+          mismasMesPendItems,
+          futurasItems,
+          prevPeriodItems,
+          allPrevExecuted,
+        } = computeMonthDesgloseBreakdown(m.mes, data.metricOsis);
+        const hasExec = execItems.length > 0;
+        const hasPend = pendItems.length > 0;
+        const hasPrev = prevPeriodItems.length > 0;
+        if (!hasExec && !hasPend && !hasPrev) return null;
 
         const periodLabel = `${m.label} ${data.year}`;
         const renderNum = (
@@ -253,28 +264,40 @@ export default function GestionMensualTable({
           );
         };
 
-        const hasExec = Boolean(execItems && execItems.length > 0);
-        const hasPend = Boolean(pendItems && pendItems.length > 0);
-        if (!hasExec && !hasPend) return null;
-
-        const futurasItems =
-          pendItems?.filter((x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes) ?? [];
-        const mismasMesPendItems =
-          pendItems?.filter((x) => !x.fechaPlanificada || x.fechaPlanificada.slice(0, 7) <= m.mes) ?? [];
-
         const [y, mm] = m.mes.split("-");
         const fullLabel = `${MESES_FULL[parseInt(mm, 10) - 1] || m.label.toUpperCase()} ${y}`;
 
         return (
           <div className="px-5 py-2.5 bg-sky-50/70 border-t border-sky-100 text-xs text-sky-900 font-medium leading-relaxed">
             <span className="font-bold">Desglose {fullLabel}:</span>{" "}
-            {hasExec && execItems && (
+            {(hasExec || hasPrev) && (
               <span>
-                De las {renderNum(m.osisRecibidas, data.metricOsis?.[`recibidas_${m.mes}`] ?? [], "OSIs recibidas en el mes", "recibidas")} recibidas en el mes,{" "}
-                {renderNum(m.osisEjecutadasMes, execItems, "OSIs ejecutadas en el mes", "ejecutadasMes")} se ejecutaron en el mismo mes.{" "}
+                De las {renderNum(m.osisRecibidas, recibidasItems, "OSIs recibidas en el mes", "recibidas")} recibidas en el mes,{" "}
+                {renderNum(m.osisEjecutadasMes, execItems, "OSIs ejecutadas en el mes", "ejecutadasMes")} se ejecutaron en el mismo mes
+                {hasPrev ? (
+                  <>
+                    {" "}y{" "}
+                    {renderNum(
+                      prevPeriodItems.length,
+                      prevPeriodItems,
+                      allPrevExecuted
+                        ? "OSIs recibidas en el mes ejecutadas en meses anteriores"
+                        : "OSIs recibidas en el mes de períodos previos",
+                      "recibidas"
+                    )}{" "}
+                    {allPrevExecuted
+                      ? prevPeriodItems.length === 1
+                        ? "se ejecutó en un mes anterior a su emisión"
+                        : "se ejecutaron en meses anteriores a su emisión"
+                      : prevPeriodItems.length === 1
+                        ? "corresponde a un período previo a su emisión"
+                        : "corresponden a períodos previos a su emisión"}
+                  </>
+                ) : null}
+                .{" "}
               </span>
             )}
-            {hasPend && pendItems && (
+            {hasPend && (
               <span>
                 De las {renderNum(m.osisPendientesProximosMeses, pendItems, "OSIs pendientes para próximos meses", "pendientesProximosMeses")} pend. próx. mes:{" "}
                 {renderNum(mismasMesPendItems.length, mismasMesPendItems, "Pendientes · Planificadas en el mes o sin fecha", "pendientesProximosMeses")} quedaron pendientes del mes y{" "}

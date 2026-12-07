@@ -1,4 +1,53 @@
-import type { GestionMesIndicadores } from "@/types";
+import type { GestionMesIndicadores, IndicadorOsiItem } from "@/types";
+
+export interface MonthDesgloseBreakdown {
+  recibidasItems: IndicadorOsiItem[];
+  execItems: IndicadorOsiItem[];
+  pendItems: IndicadorOsiItem[];
+  mismasMesPendItems: IndicadorOsiItem[];
+  futurasItems: IndicadorOsiItem[];
+  prevPeriodItems: IndicadorOsiItem[];
+  allPrevExecuted: boolean;
+}
+
+/**
+ * Computes the Desglose breakdown for a single month from `metricOsis`,
+ * including OSIs received in `mesKey` whose execution/planning occurred
+ * in a previous month (so `exec + pend + prevPeriod = recibidas`).
+ */
+export function computeMonthDesgloseBreakdown(
+  mesKey: string,
+  metricOsis?: Record<string, IndicadorOsiItem[]>
+): MonthDesgloseBreakdown {
+  const recibidasItems = metricOsis?.[`recibidas_${mesKey}`] ?? [];
+  const execItems = metricOsis?.[`ejecutadasMes_${mesKey}`] ?? [];
+  const pendItems = metricOsis?.[`pendientesProximosMeses_${mesKey}`] ?? [];
+
+  const futurasItems = pendItems.filter(
+    (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > mesKey
+  );
+  const mismasMesPendItems = pendItems.filter(
+    (x) => !x.fechaPlanificada || x.fechaPlanificada.slice(0, 7) <= mesKey
+  );
+
+  const accountedIds = new Set<number>();
+  for (const item of execItems) accountedIds.add(item.id);
+  for (const item of pendItems) accountedIds.add(item.id);
+
+  const prevPeriodItems = recibidasItems.filter((x) => !accountedIds.has(x.id));
+  const allPrevExecuted =
+    prevPeriodItems.length > 0 && prevPeriodItems.every((x) => Boolean(x.fechaEjecutada));
+
+  return {
+    recibidasItems,
+    execItems,
+    pendItems,
+    mismasMesPendItems,
+    futurasItems,
+    prevPeriodItems,
+    allPrevExecuted,
+  };
+}
 
 export function monthsInRange(
   meses: GestionMesIndicadores[],
