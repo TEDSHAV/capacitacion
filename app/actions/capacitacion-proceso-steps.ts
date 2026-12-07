@@ -633,7 +633,7 @@ export async function autoAdvanceEjecucionSteps(
       }
     }
 
-    const certsByOsiId = new Map<number, { minCreatedAt: string }>();
+    const certsByOsiId = new Map<number, Array<{ created_at: string; fecha_emision: string | null }>>();
 
     try {
       const [sesionResult, stepsResult, assignmentsResult, ejecResult] = await Promise.all([
@@ -672,20 +672,17 @@ export async function autoAdvanceEjecucionSteps(
       if (nroOsiInts.length > 0) {
         const { data: certRows } = await admin
           .from("certificados")
-          .select("nro_osi, created_at")
+          .select("nro_osi, created_at, fecha_emision")
           .in("nro_osi", nroOsiInts)
           .is("motivo_anulacion", null);
 
-        for (const c of (certRows || []) as { nro_osi: number; created_at: string }[]) {
+        for (const c of (certRows || []) as { nro_osi: number; created_at: string; fecha_emision: string | null }[]) {
           if (c.nro_osi == null) continue;
           const targetIds = nroOsiIntToIds.get(c.nro_osi) || [];
           for (const osiId of targetIds) {
-            const existing = certsByOsiId.get(osiId);
-            if (!existing) {
-              certsByOsiId.set(osiId, { minCreatedAt: c.created_at });
-            } else if (c.created_at && (!existing.minCreatedAt || c.created_at < existing.minCreatedAt)) {
-              existing.minCreatedAt = c.created_at;
-            }
+            const list = certsByOsiId.get(osiId) || [];
+            list.push({ created_at: c.created_at, fecha_emision: c.fecha_emision ?? null });
+            certsByOsiId.set(osiId, list);
           }
         }
       }
@@ -818,42 +815,69 @@ export async function autoAdvanceEjecucionSteps(
           }
         }
 
-        // Auto-mark "elaboracion_certificados" when certificates exist for this OSI,
-        // using the certificate's created_at timestamp.
-        const certInfo = certsByOsiId.get(osi.id_osi);
-        if (certInfo) {
-          const elabRec = sessionSteps.get("elaboracion_certificados");
-          const isElabCompleted = !!elabRec?.completed;
-          const currentCompletedAt = elabRec?.completed_at;
-          const certCreatedAt = certInfo.minCreatedAt;
+        // Auto-mark "elaboracion_certificados" when certificates exist for this session.
+        // Because `certificados` stores `nro_osi` without `nro_sesion`, on multi-session OSIs
+        // we require at least one certificate whose `fecha_emision` or `created_at` date is
+        // on or after this session's date (executed or planned) so certificates issued for
+        // Session 1 don't prematurely mark a later Session 2 as certified.
+        const certList = certsByOsiId.get(osi.id_osi);
+        if (certList && certList.length > 0) {
+          const rawSesRow = osiSesionRows?.find((r) => r.nro_sesion === nroSesion);
+          const sessionDateStr = (rawSesRow?.fecha_ejecutada || session.fecha || "").slice(0, 10);
 
-          if (!isElabCompleted || (certCreatedAt && currentCompletedAt !== certCreatedAt)) {
-            upserts.push({
-              osi_id: osi.id_osi,
-              nro_sesion: nroSesion,
-              phase: "ejecucion",
-              step_key: "elaboracion_certificados",
-              completed: true,
-              completed_at: certCreatedAt || todayStr,
-            });
+          const matchingCerts =
+            sessions.length > 1 && /^\d{4}-\d{2}-\d{2}$/.test(sessionDateStr)
+              ? certList.filter((c) => {
+                  const emisionDay = (c.fecha_emision || "").slice(0, 10);
+                  const createdDay = (c.created_at || "").slice(0, 10);
+                  return (
+                    (emisionDay.length === 10 && emisionDay >= sessionDateStr) ||
+                    (createdDay.length === 10 && createdDay >= sessionDateStr)
+                  );
+                })
+              : certList;
 
-            const updatedRec: ProcesoStepRecord = {
-              ...(elabRec || {
-                id: 0,
+          if (matchingCerts.length > 0) {
+            let minCreatedAt = "";
+            for (const c of matchingCerts) {
+              if (c.created_at && (!minCreatedAt || c.created_at < minCreatedAt)) {
+                minCreatedAt = c.created_at;
+              }
+            }
+
+            const elabRec = sessionSteps.get("elaboracion_certificados");
+            const isElabCompleted = !!elabRec?.completed;
+            const currentCompletedAt = elabRec?.completed_at;
+            const certCreatedAt = minCreatedAt;
+
+            if (!isElabCompleted || (certCreatedAt && currentCompletedAt !== certCreatedAt)) {
+              upserts.push({
                 osi_id: osi.id_osi,
                 nro_sesion: nroSesion,
                 phase: "ejecucion",
                 step_key: "elaboracion_certificados",
                 completed: true,
-                completed_by: null,
-                notes: null,
-                step_metadata: null,
-              }),
-              completed: true,
-              completed_at: certCreatedAt || todayStr,
-            };
-            sessionSteps.set("elaboracion_certificados", updatedRec);
-            anyPostServiceCompleted = true;
+                completed_at: certCreatedAt || todayStr,
+              });
+
+              const updatedRec: ProcesoStepRecord = {
+                ...(elabRec || {
+                  id: 0,
+                  osi_id: osi.id_osi,
+                  nro_sesion: nroSesion,
+                  phase: "ejecucion",
+                  step_key: "elaboracion_certificados",
+                  completed: true,
+                  completed_by: null,
+                  notes: null,
+                  step_metadata: null,
+                }),
+                completed: true,
+                completed_at: certCreatedAt || todayStr,
+              };
+              sessionSteps.set("elaboracion_certificados", updatedRec);
+              anyPostServiceCompleted = true;
+            }
           }
         }
 
