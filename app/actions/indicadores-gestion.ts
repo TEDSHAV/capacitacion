@@ -582,8 +582,9 @@ export async function getIndicadoresGestionMensual(
       // be flagged as "rezagadas" just because their last session spills over.
       const mesInicioEjecucion = monthKey(agg?.minEjecutada ?? fechaEjecucionFinal);
 
-      // Executed in the month (all OSIs completed in mesEjecucion, including carried-over)
-      if (mesEjecucion) {
+      // Executed in the month: from the OSIs received in this month (mesRecepcion === mesEjecucion),
+      // how many completed execution within the same month.
+      if (mesEjecucion && mesRecepcion === mesEjecucion) {
         const bExec = buckets.get(mesEjecucion);
         if (bExec) {
           bExec.osisEjecutadasMes += 1;
@@ -591,26 +592,26 @@ export async function getIndicadoresGestionMensual(
         }
       }
 
-      // Per-month carry-in (arrastradas) and ending pending backlog (pendientesProximosMeses)
+      // Per-month carry-in (pendiente del mes anterior) and carry-out (pendiente para próximos meses)
       for (const b of meses) {
-        // Arrastradas del mes anterior: planned in an earlier tracked month and
-        // not yet executed when month `b.mes` started.
+        // Pendiente del mes anterior: OSIs received in an earlier month whose
+        // planned execution month is `b.mes`.
         if (
-          mesPlanificado != null &&
-          isMesTracked(mesPlanificado) &&
-          mesPlanificado < b.mes &&
-          (mesEjecucion == null || mesEjecucion >= b.mes)
+          mesRecepcion != null &&
+          mesRecepcion < b.mes &&
+          mesPlanificado === b.mes
         ) {
           b.osisArrastradas += 1;
           addOsiToMetric("arrastradas", b.mes, o);
         }
 
-        // Pendientes para próximos meses: OSIs originating in `b.mes`
-        // (planned in `b.mes` or received in `b.mes`) that are still unexecuted at end of `b.mes`.
-        // Excludes older backlog from prior months so this row isn't a cumulative total.
-        const fromThisMonth =
-          mesPlanificado === b.mes || mesRecepcion === b.mes;
-        if (fromThisMonth && (mesEjecucion == null || mesEjecucion > b.mes)) {
+        // Pendiente para próximos meses: OSIs received in `b.mes` that are
+        // scheduled for upcoming months (`mesPlanificado > b.mes`).
+        if (
+          mesRecepcion === b.mes &&
+          mesPlanificado != null &&
+          mesPlanificado > b.mes
+        ) {
           b.osisPendientesProximosMeses += 1;
           addOsiToMetric("pendientesProximosMeses", b.mes, o);
         }

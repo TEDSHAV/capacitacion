@@ -1,7 +1,6 @@
 "use client";
 
 import type { GestionMesIndicadores, GestionMensualResponse, IndicadorOsiItem } from "@/types";
-import { isMesTracked } from "@/lib/indicadores-cutoff";
 
 const MESES_FULL = [
   "ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
@@ -258,23 +257,6 @@ export default function GestionMensualTable({
         const hasPend = Boolean(pendItems && pendItems.length > 0);
         if (!hasExec && !hasPend) return null;
 
-        const delMesItems = execItems?.filter((x) => x.fechaEmision?.slice(0, 7) === m.mes) ?? [];
-        const anterioresItems = execItems?.filter((x) => x.fechaEmision?.slice(0, 7) !== m.mes) ?? [];
-
-        const futurasItems =
-          pendItems?.filter((x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes) ?? [];
-        const sinFechaItems = pendItems?.filter((x) => !x.fechaPlanificada) ?? [];
-        const arrastradasSigItems =
-          pendItems?.filter((x) => {
-            const mp = x.fechaPlanificada?.slice(0, 7);
-            return !!mp && isMesTracked(mp) && mp <= m.mes;
-          }) ?? [];
-        const prevUntrackedItems =
-          pendItems?.filter((x) => {
-            const mp = x.fechaPlanificada?.slice(0, 7);
-            return !!mp && !isMesTracked(mp) && mp <= m.mes;
-          }) ?? [];
-
         const [y, mm] = m.mes.split("-");
         const fullLabel = `${MESES_FULL[parseInt(mm, 10) - 1] || m.label.toUpperCase()} ${y}`;
 
@@ -283,23 +265,13 @@ export default function GestionMensualTable({
             <span className="font-bold">Desglose {fullLabel}:</span>{" "}
             {hasExec && execItems && (
               <span>
-                De las {renderNum(m.osisEjecutadasMes, execItems, "OSIs ejecutadas en el mes", "ejecutadasMes")} ejecutadas:{" "}
-                {renderNum(delMesItems.length, delMesItems, "Ejecutadas · Emitidas en el mes", "ejecutadasMes")} fueron emitidas en el mes y{" "}
-                {renderNum(anterioresItems.length, anterioresItems, "Ejecutadas · De meses anteriores", "ejecutadasMes")} venían de meses anteriores.{" "}
+                De las {renderNum(m.osisRecibidas, data.metricOsis?.[`recibidas_${m.mes}`] ?? [], "OSIs recibidas en el mes", "recibidas")} recibidas en el mes,{" "}
+                {renderNum(m.osisEjecutadasMes, execItems, "OSIs ejecutadas en el mes", "ejecutadasMes")} se ejecutaron en el mismo mes.{" "}
               </span>
             )}
             {hasPend && pendItems && (
               <span>
-                De las {renderNum(m.osisPendientesProximosMeses, pendItems, "OSIs pendientes para próximos meses", "pendientesProximosMeses")} pend. próx. mes:{" "}
-                {renderNum(arrastradasSigItems.length, arrastradasSigItems, "Pendientes · Pasan al mes siguiente", "pendientesProximosMeses")} pasan como pendiente del mes anterior al mes siguiente,{" "}
-                {renderNum(futurasItems.length, futurasItems, "Pendientes · Planificadas para meses posteriores", "pendientesProximosMeses")} están planificadas para meses posteriores,{" "}
-                {renderNum(sinFechaItems.length, sinFechaItems, "Pendientes · Sin fecha planificada", "pendientesProximosMeses")} no tienen fecha planificada
-                {prevUntrackedItems.length > 0 && (
-                  <>
-                    , {renderNum(prevUntrackedItems.length, prevUntrackedItems, "Pendientes · Previas al seguimiento", "pendientesProximosMeses")} provienen de meses previos al seguimiento
-                  </>
-                )}
-                .
+                {renderNum(m.osisPendientesProximosMeses, pendItems, "OSIs pendientes para próximos meses", "pendientesProximosMeses")} recibidas en el mes están planificadas para meses posteriores.
               </span>
             )}
           </div>
@@ -310,13 +282,13 @@ export default function GestionMensualTable({
           <sup>1</sup> OSIs recibidas de Negocios según su fecha de emisión dentro del mes.
         </p>
         <p>
-          <sup>2</sup> Todas las OSIs cuya ejecución culminó durante el mes (incluye OSIs pendientes de meses anteriores).
+          <sup>2</sup> OSIs recibidas en el mes cuya ejecución culminó dentro del mismo mes.
         </p>
         <p>
-          <sup>3</sup> OSIs planificadas en meses anteriores que seguían pendientes al iniciar el mes. El total anual muestra OSIs únicas pendientes del mes anterior en el año.
+          <sup>3</sup> OSIs recibidas en meses anteriores cuya fecha planificada corresponde al mes seleccionado.
         </p>
         <p>
-          <sup>4</sup> OSIs del mes (recibidas o planificadas en el mes) que siguen abiertas al cierre del mismo. El total anual refleja el cierre del último mes.
+          <sup>4</sup> OSIs recibidas en el mes que están planificadas para meses posteriores. El total anual refleja el cierre del último mes.
         </p>
         <p>
           <sup>5</sup> Participantes estimados (SOLPED/OSI), certificados y carnets PVC corresponden a las OSIs ejecutadas en el mes.

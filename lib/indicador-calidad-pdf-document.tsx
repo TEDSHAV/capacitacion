@@ -744,32 +744,13 @@ export default function IndicadorCalidadPdfDocument({
 
           const parts: string[] = [];
           if (execItems && execItems.length > 0) {
-            const delMes = execItems.filter((x) => x.fechaEmision?.slice(0, 7) === m.mes).length;
-            const anteriores = execItems.length - delMes;
             parts.push(
-              `De las ${m.osisEjecutadasMes} ejecutadas: ${delMes} fueron emitidas en el mes y ${anteriores} venían de meses anteriores.`
+              `De las ${m.osisRecibidas} recibidas en el mes, ${m.osisEjecutadasMes} se ejecutaron en el mismo mes.`
             );
           }
           if (pendItems && pendItems.length > 0) {
-            const futuras = pendItems.filter(
-              (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes
-            ).length;
-            const sinFecha = pendItems.filter((x) => !x.fechaPlanificada).length;
-            const arrastradasSig = pendItems.filter((x) => {
-              const mp = x.fechaPlanificada?.slice(0, 7);
-              return !!mp && isMesTracked(mp) && mp <= m.mes;
-            }).length;
-            const prevUntracked = pendItems.length - futuras - sinFecha - arrastradasSig;
-            const pendDetails = [
-              `${arrastradasSig} pasan como pendiente del mes anterior al mes siguiente`,
-              `${futuras} están planificadas para meses posteriores`,
-              `${sinFecha} no tienen fecha planificada`,
-            ];
-            if (prevUntracked > 0) {
-              pendDetails.push(`${prevUntracked} provienen de meses previos al seguimiento`);
-            }
             parts.push(
-              `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${pendDetails.join(", ")}.`
+              `${m.osisPendientesProximosMeses} recibidas en el mes están planificadas para meses posteriores.`
             );
           }
           if (parts.length === 0) return null;
