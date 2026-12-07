@@ -39,6 +39,8 @@ export interface OsiHoyItem {
   completedAt: string | null;
   completedBy: string | null;
   rescheduledDate: string | null;
+  originalFecha?: string | null;
+  isRescheduledForToday?: boolean;
   notes: string | null;
   unmarkReason: string | null;
 }
@@ -103,18 +105,70 @@ export async function getOsisDeHoy(): Promise<ResumenOsisHoy> {
   try {
     const admin = await createAdminClient();
 
-    // 1. Fetch all osi_sesion rows with planned date = today
-    const { data: sesionRows, error: sesionError } = await admin
-      .from("osi_sesion")
-      .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada")
-      .eq("fecha", todayStr);
+    // 1. Fetch all osi_sesion rows whose original planned date OR rescheduled date is today,
+    // plus any sessions rescheduled for today via capacitacion_proceso_steps.step_metadata.new_date.
+    const [sesionRes, stepRescheduledTodayRes] = await Promise.all([
+      admin
+        .from("osi_sesion")
+        .select(
+          "id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count",
+        )
+        .or(`fecha.eq.${todayStr},fecha_reagendada.eq.${todayStr}`),
+      admin
+        .from("capacitacion_proceso_steps")
+        .select("osi_id, nro_sesion")
+        .eq("phase", "ejecucion")
+        .eq("step_key", "en_proceso")
+        .eq("completed", false)
+        .eq("step_metadata->>is_rescheduled", "true")
+        .eq("step_metadata->>new_date", todayStr),
+    ]);
 
-    if (sesionError) {
-      console.error("[getOsisDeHoy] Error querying osi_sesion for today:", sesionError);
+    if (sesionRes.error) {
+      console.error("[getOsisDeHoy] Error querying osi_sesion for today:", sesionRes.error);
       return emptyResumen;
     }
 
-    if (!sesionRows || sesionRows.length === 0) {
+    type OsiHoySesionRow = {
+      id: number;
+      id_osi: number;
+      nro_sesion: number;
+      fecha: string;
+      hora_inicio: string | null;
+      hora_fin: string | null;
+      fecha_ejecutada: string | null;
+      fecha_reagendada?: string | null;
+      hora_reagendada?: string | null;
+      reagenda_count?: number | null;
+    };
+
+    const sesionRows: OsiHoySesionRow[] = [...((sesionRes.data || []) as OsiHoySesionRow[])];
+    const seenSessionKeys = new Set(sesionRows.map((s) => `${s.id_osi}:${s.nro_sesion}`));
+
+    // Also include any sessions rescheduled for today solely in capacitacion_proceso_steps
+    const extraStepTargets = (stepRescheduledTodayRes.data || []).filter(
+      (st: { osi_id: number; nro_sesion: number }) =>
+        !seenSessionKeys.has(`${st.osi_id}:${st.nro_sesion}`),
+    );
+    if (extraStepTargets.length > 0) {
+      const extraOsiIds = Array.from(new Set(extraStepTargets.map((s) => s.osi_id)));
+      const { data: extraSesions } = await admin
+        .from("osi_sesion")
+        .select(
+          "id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count",
+        )
+        .in("id_osi", extraOsiIds);
+      const wantedKeys = new Set(extraStepTargets.map((s) => `${s.osi_id}:${s.nro_sesion}`));
+      for (const row of (extraSesions || []) as OsiHoySesionRow[]) {
+        const key = `${row.id_osi}:${row.nro_sesion}`;
+        if (wantedKeys.has(key) && !seenSessionKeys.has(key)) {
+          sesionRows.push(row);
+          seenSessionKeys.add(key);
+        }
+      }
+    }
+
+    if (sesionRows.length === 0) {
       return emptyResumen;
     }
 
@@ -230,20 +284,35 @@ export async function getOsisDeHoy(): Promise<ResumenOsisHoy> {
         ? toTitleCase(facObj.nombre_apellido)
         : null;
 
+      // Determine whether this session landed on today via rescheduling
+      const stepIsRescheduled =
+        meta.is_rescheduled === true || meta.is_rescheduled === "true";
+      const stepNewDate = typeof meta.new_date === "string" ? meta.new_date.trim() : null;
+      const isRescheduledOntoToday =
+        session.fecha_reagendada === todayStr ||
+        (stepIsRescheduled && stepNewDate === todayStr && !step?.completed);
+
+      const isRescheduledAwayFromToday =
+        !isRescheduledOntoToday &&
+        session.fecha === todayStr &&
+        !session.fecha_ejecutada &&
+        (Boolean(session.fecha_reagendada && session.fecha_reagendada !== todayStr) ||
+          ((session.reagenda_count ?? 0) > 0 && !session.fecha_reagendada) ||
+          (stepIsRescheduled && !step?.completed));
+
       // Determine execution status
       let status: OsiHoyStatus = "pendiente";
-      if (step) {
-        if (step.completed) {
-          status = "en_proceso";
-        } else if (meta.is_rescheduled) {
-          status = "reagendado";
-        } else if (meta.unmarked_by_user && !meta.is_rescheduled) {
-          status = "no_ejecutado";
-        } else {
-          status = "pendiente";
-        }
+      if (step?.completed || session.fecha_ejecutada) {
+        status = "en_proceso";
+      } else if (isRescheduledOntoToday) {
+        // Rescheduled FOR today — actionable so staff can confirm or manage execution today
+        status = "pendiente";
+      } else if (isRescheduledAwayFromToday) {
+        status = "reagendado";
+      } else if (meta.unmarked_by_user && !stepIsRescheduled) {
+        status = "no_ejecutado";
       } else {
-        status = session.fecha_ejecutada ? "en_proceso" : "pendiente";
+        status = "pendiente";
       }
 
       // City resolution
@@ -257,16 +326,23 @@ export async function getOsisDeHoy(): Promise<ResumenOsisHoy> {
       const isSha = isShaLocation(direccion, sede);
       const salon = (meta.salon as string | undefined)?.trim() || null;
 
+      const effectiveFecha = isRescheduledOntoToday ? todayStr : session.fecha;
+      const effectiveHoraInicio =
+        isRescheduledOntoToday && session.hora_reagendada
+          ? session.hora_reagendada
+          : session.hora_inicio || null;
+      const rescheduledFromOriginal = isRescheduledOntoToday && session.fecha !== todayStr;
+
       items.push({
         osiId: session.id_osi,
         nroOsi: osi.nro_osi,
         sesionId: session.id,
         nroSesion: session.nro_sesion,
         totalSesiones: totalSessionsByOsi.get(session.id_osi) || 1,
-        fecha: session.fecha,
+        fecha: effectiveFecha,
         fechaInicioReal: osi.fecha_inicio_real || null,
         fechaFinReal: osi.fecha_fin_real || null,
-        horaInicio: session.hora_inicio || null,
+        horaInicio: effectiveHoraInicio,
         horaFin: session.hora_fin || null,
         nombreEmpresa: osi.nombre_empresa,
         servicio: osi.servicio,
@@ -280,7 +356,11 @@ export async function getOsisDeHoy(): Promise<ResumenOsisHoy> {
         stepId: step?.id || null,
         completedAt: step?.completed_at || null,
         completedBy: step?.completed_by || null,
-        rescheduledDate: (meta.new_date as string) || null,
+        rescheduledDate: isRescheduledAwayFromToday
+          ? (session.fecha_reagendada || stepNewDate || null)
+          : (stepNewDate || null),
+        originalFecha: rescheduledFromOriginal ? session.fecha : null,
+        isRescheduledForToday: rescheduledFromOriginal,
         notes: step?.notes || null,
         unmarkReason: (meta.unmark_reason as string) || null,
       });
@@ -389,8 +469,9 @@ export async function confirmarEjecucionHoy(
       return { success: false, error: "Error al registrar la ejecución" };
     }
 
-    // Sync to shell status as EJECUTADO (best-effort)
-    await syncOsiEjecutadoToShell(osiId, nroSesion, true).catch((err) =>
+    // Sync to shell status as EJECUTADO using today's Caracas date (best-effort)
+    const todayStr = await getCaracasTodayStr();
+    await syncOsiEjecutadoToShell(osiId, nroSesion, true, todayStr).catch((err) =>
       console.error("[confirmarEjecucionHoy] syncOsiEjecutadoToShell failed:", err),
     );
 

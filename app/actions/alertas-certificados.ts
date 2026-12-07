@@ -315,13 +315,19 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
     // 3. Parallel fetch: sessions, certificates, facilitator uploads, assignments, and process steps
     const [sesionRows, certRows, uploadRows, assignmentRows, stepRows] = await Promise.all([
       // Sessions
-      chunkedInPaged<{ id_osi: number; nro_sesion: number; fecha: string | null; fecha_ejecutada: string | null }>(
+      chunkedInPaged<{
+        id_osi: number;
+        nro_sesion: number;
+        fecha: string | null;
+        fecha_reagendada?: string | null;
+        fecha_ejecutada: string | null;
+      }>(
         "osi_sesion",
         osiIds,
         (chunk, from, to) =>
           supabase
             .from("osi_sesion")
-            .select("id_osi, nro_sesion, fecha, fecha_ejecutada")
+            .select("id_osi, nro_sesion, fecha, fecha_reagendada, fecha_ejecutada")
             .in("id_osi", chunk)
             .order("id", { ascending: true })
             .range(from, to),
@@ -397,7 +403,7 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
           (executedSessionCountByOsi.get(s.id_osi) || 0) + 1,
         );
       }
-      const d = s.fecha_ejecutada ?? s.fecha;
+      const d = s.fecha_ejecutada ?? s.fecha_reagendada ?? s.fecha;
       if (d) {
         const cur = maxSesionFechaByOsi.get(s.id_osi);
         if (!cur || d > cur) {

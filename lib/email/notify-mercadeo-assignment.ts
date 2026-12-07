@@ -5,6 +5,7 @@ import {
   type FichaTecnicaFacilitadorData,
 } from "@/lib/ficha-tecnica-facilitador-generator";
 import { toTitleCase } from "@/utils/string-utils";
+import { getOsiSessionInfo } from "@/app/actions/osi-facilitador-assignments";
 
 /**
  * Recipient for facilitator assignment notifications (Equipo de Negocios).
@@ -66,7 +67,7 @@ export async function notifyMercadeoFacilitadorAssigned(
     const admin = await createAdminClient();
 
     // 1. Fetch OSI and Facilitador details in parallel
-    const [osiRes, facRes, sesRes] = await Promise.all([
+    const [osiRes, facRes, sessionInfo] = await Promise.all([
       admin
         .from("v_osi_formato_completo")
         .select(
@@ -81,11 +82,7 @@ export async function notifyMercadeoFacilitadorAssigned(
         )
         .eq("id", input.facilitadorId)
         .maybeSingle(),
-      admin
-        .from("osi_sesion")
-        .select("nro_sesion, fecha, hora_inicio, hora_fin")
-        .eq("id_osi", input.osiId)
-        .order("nro_sesion", { ascending: true }),
+      getOsiSessionInfo(input.osiId),
     ]);
 
     if (!osiRes.data) {
@@ -99,16 +96,19 @@ export async function notifyMercadeoFacilitadorAssigned(
 
     const osi = osiRes.data;
     const fac = facRes.data;
-    const sessions = sesRes.data || [];
+    const sessions = sessionInfo.sessions;
 
-    // 2. Resolve dates
+    // 2. Resolve dates (prefers effective rescheduled dates when present)
     const uniqueDates = Array.from(
       new Set(sessions.map((s) => s.fecha).filter(Boolean)),
     ) as string[];
+    const hasUnconfirmedReschedule = sessions.some((s) => s.is_rescheduled && !s.fecha);
     const fechasText =
       uniqueDates.length > 0
         ? uniqueDates.map(formatDateVE).join(", ")
-        : formatDateVE(osi.fecha_inicio_real);
+        : hasUnconfirmedReschedule
+          ? "Por confirmar"
+          : formatDateVE(osi.fecha_inicio_real);
 
     // 3. Generate the Ficha Técnica PDF in-memory
     let pdfBuffer: Buffer | null = null;

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/utils/supabase/server";
 import { OSIAttachment } from "@/types";
 import { getFeriadosSet } from "@/app/actions/feriados";
 import { businessDaysInclusive, parseDate } from "@/lib/business-days";
+import { resolveEffectiveSession } from "@/lib/osi-utils";
 
 export interface AuditAttachment extends OSIAttachment {
   originOsiNro?: string;
@@ -190,12 +191,19 @@ export async function getFacilitadorUploadsAudit(
 
   // 3. Fetch parallel data: sessions, facilitator assignments, uploads, feriados
   const [sesionRows, assignmentRows, uploadRows, holidays] = await Promise.all([
-    chunkedIn<{ id_osi: number; nro_sesion: number; fecha: string | null; fecha_ejecutada: string | null }>(
+    chunkedIn<{
+      id_osi: number;
+      nro_sesion: number;
+      fecha: string | null;
+      fecha_ejecutada: string | null;
+      fecha_reagendada?: string | null;
+      reagenda_count?: number | null;
+    }>(
       allOsiIdsToQuery,
       (chunk) =>
         supabase
           .from("osi_sesion")
-          .select("id_osi, nro_sesion, fecha, fecha_ejecutada")
+          .select("id_osi, nro_sesion, fecha, fecha_ejecutada, fecha_reagendada, reagenda_count")
           .in("id_osi", chunk)
     ),
     chunkedIn<{
@@ -237,11 +245,22 @@ export async function getFacilitadorUploadsAudit(
   ]);
 
   // Lookup maps
-  const sessionsByOsi = new Map<number, { count: number; maxFecha: string | null }>();
+  const sessionsByOsi = new Map<
+    number,
+    { count: number; maxFecha: string | null; hasUnconfirmedReschedule: boolean }
+  >();
   for (const s of sesionRows) {
-    const entry = sessionsByOsi.get(s.id_osi) || { count: 0, maxFecha: null };
+    const entry = sessionsByOsi.get(s.id_osi) || {
+      count: 0,
+      maxFecha: null,
+      hasUnconfirmedReschedule: false,
+    };
     entry.count += 1;
-    const d = s.fecha_ejecutada || s.fecha;
+    const eff = resolveEffectiveSession({ osiSesion: s });
+    const d = s.fecha_ejecutada || eff.fecha;
+    if (eff.is_rescheduled && !d) {
+      entry.hasUnconfirmedReschedule = true;
+    }
     if (d && (!entry.maxFecha || d > entry.maxFecha)) {
       entry.maxFecha = d;
     }
@@ -372,8 +391,14 @@ export async function getFacilitadorUploadsAudit(
       }
     }
 
-    const sessionInfo = sessionsByOsi.get(osiId) || { count: 1, maxFecha: null };
-    const fechaSesion = sessionInfo.maxFecha || (osi.fecha_inicio_real as string | null);
+    const sessionInfo = sessionsByOsi.get(osiId) || {
+      count: 1,
+      maxFecha: null,
+      hasUnconfirmedReschedule: false,
+    };
+    const fechaSesion =
+      sessionInfo.maxFecha ||
+      (sessionInfo.hasUnconfirmedReschedule ? null : (osi.fecha_inicio_real as string | null));
     const isExecutedOrPassed = Boolean(fechaSesion && fechaSesion <= todayStr);
 
     const asistenciaFiles = pooledArchivos.filter((a) => a.category === "lista_asistencia");

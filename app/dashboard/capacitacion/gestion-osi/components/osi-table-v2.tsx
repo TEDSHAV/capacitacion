@@ -148,7 +148,15 @@ export default function OSITableV2({
               </div>
               <div className="flex items-center gap-1 text-xs text-gray-500 flex-shrink-0">
                 <Calendar className="w-3 h-3 text-gray-400" />
-                <span>{formatDate(osi.fecha_inicio_real)}</span>
+                <span>{osi.is_rescheduled && !osi.fecha_inicio_real ? "Por confirmar" : formatDate(osi.fecha_inicio_real)}</span>
+                {osi.is_rescheduled && (
+                  <span
+                    className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold bg-violet-100 text-violet-800 border border-violet-200"
+                    title={osi.fecha_planificada_original ? `Planificada original: ${formatDate(osi.fecha_planificada_original)}` : "Reagendada"}
+                  >
+                    Reagendada
+                  </span>
+                )}
               </div>
             </div>
             {/* Company & City */}
@@ -336,7 +344,15 @@ export default function OSITableV2({
                 <td className="px-3 py-4 whitespace-nowrap">
                   <div className="flex items-center gap-1.5 text-xs text-gray-700">
                     <Calendar className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
-                    <span>{formatDate(osi.fecha_inicio_real)}</span>
+                    <span>{osi.is_rescheduled && !osi.fecha_inicio_real ? "Por confirmar" : formatDate(osi.fecha_inicio_real)}</span>
+                    {osi.is_rescheduled && (
+                      <span
+                        className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold bg-violet-100 text-violet-800 border border-violet-200"
+                        title={osi.fecha_planificada_original ? `Planificada original: ${formatDate(osi.fecha_planificada_original)}` : "Reagendada"}
+                      >
+                        Reagendada
+                      </span>
+                    )}
                   </div>
                 </td>
                 <td className="px-3 py-4 whitespace-nowrap text-right">

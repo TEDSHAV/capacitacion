@@ -939,6 +939,7 @@ export default function AssignOSIModal({
                                 ).map((n) => {
                                   const detail = selectedOsiSessionInfo.sessions.find((s) => s.nro_sesion === n);
                                   const dateTxt = detail?.fecha ? formatSessionDate(detail.fecha) : "Fecha por confirmar";
+                                  const dateDisplay = detail?.is_rescheduled ? `Reagendada: ${dateTxt}` : dateTxt;
                                   const takenByOther = otherAssignments.find(
                                     (a) => a.nro_sesion === n || a.nro_sesion === null,
                                   );
@@ -950,7 +951,7 @@ export default function AssignOSIModal({
                                     statusTxt = `Asignada a ${toTitleCase(takenByOther.facilitadores?.nombre_apellido || "otro")}`;
                                   }
 
-                                  const label = `Sesión ${n} (${dateTxt}) — ${statusTxt}`;
+                                  const label = `Sesión ${n} (${dateDisplay}) — ${statusTxt}`;
 
                                   return (
                                     <SelectItem key={n} value={n.toString()} disabled={isDisabled}>

@@ -51,7 +51,7 @@ export default function RequisicionForm({
   isLocked?: boolean,
   lockReason?: string,
   banks?: { id: number; nombre: string }[],
-  osiSessions?: { id: number; id_osi: number; nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[],
+  osiSessions?: { id: number; id_osi: number; nro_sesion: number; fecha: string | null; fecha_planificada?: string | null; fecha_reagendada?: string | null; is_rescheduled?: boolean; hora_inicio: string | null; hora_fin: string | null }[],
   isLider?: boolean,
 }) {
   return (
@@ -95,7 +95,7 @@ function RequisicionFormContent({
   isLocked: boolean,
   lockReason: string,
   banks: { id: number; nombre: string }[],
-  osiSessions: { id: number; id_osi: number; nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[],
+  osiSessions: { id: number; id_osi: number; nro_sesion: number; fecha: string | null; fecha_planificada?: string | null; fecha_reagendada?: string | null; is_rescheduled?: boolean; hora_inicio: string | null; hora_fin: string | null }[],
   isLider: boolean,
 }) {
   const router = useRouter();
@@ -121,6 +121,9 @@ function RequisicionFormContent({
         id_sesion: s.id,
         nro_sesion: s.nro_sesion,
         fecha: s.fecha,
+        fecha_planificada: s.fecha_planificada,
+        fecha_reagendada: s.fecha_reagendada,
+        is_rescheduled: s.is_rescheduled,
         hora_inicio: s.hora_inicio,
         hora_fin: s.hora_fin,
         costo_traslado: null,
@@ -135,11 +138,30 @@ function RequisicionFormContent({
   }, [osiSessions]);
 
   // Get sessions for an OSI: prefer desglose_recursos_sesiones (has costs),
-  // fall back to osiSessionsMap (from osi_sesion table, no costs).
+  // overlaying any rescheduled session dates from osiSessionsMap,
+  // or fall back to osiSessionsMap (from osi_sesion table, no costs).
   const getSessionsForOsi = (osi: OSIFullData): OSISesion[] => {
     const desglose = (osi.desglose_recursos_sesiones as OSISesion[] | null | undefined) || [];
-    if (desglose.length > 0) return desglose;
-    return osiSessionsMap.get(osi.id_osi) || [];
+    const tableSessions = osiSessionsMap.get(osi.id_osi) || [];
+    if (desglose.length > 0) {
+      if (tableSessions.length === 0) return desglose;
+      const byNro = new Map(tableSessions.map((t) => [t.nro_sesion, t]));
+      return desglose.map((d) => {
+        const match = byNro.get(d.nro_sesion);
+        if (match?.is_rescheduled) {
+          return {
+            ...d,
+            fecha: match.fecha,
+            fecha_planificada: match.fecha_planificada,
+            fecha_reagendada: match.fecha_reagendada,
+            is_rescheduled: true,
+            hora_inicio: match.hora_inicio ?? d.hora_inicio,
+          };
+        }
+        return d;
+      });
+    }
+    return tableSessions;
   };
 
   // Determine department-based default mode

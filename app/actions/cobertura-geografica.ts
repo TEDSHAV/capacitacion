@@ -9,6 +9,7 @@ import {
   getSalonCanonicalId,
   matchSalonFilter,
 } from "@/lib/constants/salones";
+import { resolveEffectiveSession } from "@/lib/osi-utils";
 
 interface SupabaseQueryBuilder<T> {
   range: (
@@ -77,6 +78,7 @@ export interface CoberturaOsiSesion {
   horaInicio: string | null;
   horaFin: string | null;
   ejecutada: boolean;
+  reagendada?: boolean;
   salon: string | null;
   salonCanonicalId: string | null;
 }
@@ -345,16 +347,19 @@ export async function getCoberturaGeograficaData(
           .order("razon_social", { ascending: true });
       }, "empresas"),
 
-      // 8. Execution steps metadata (authoritative Salón SHA tracking)
+      // 8. Execution steps metadata (authoritative Salón SHA tracking + reschedule metadata)
       fetchTableParallel<{
         osi_id: number;
         nro_sesion: number | null;
+        phase: string | null;
+        step_key: string | null;
+        completed: boolean | null;
         step_metadata: Record<string, unknown> | null;
       }>(() => {
         return supabase
           .from("capacitacion_proceso_steps")
-          .select("osi_id, nro_sesion, step_metadata", { count: "exact" })
-          .or("step_metadata->>salon.not.is.null,step_metadata->>salon_id.not.is.null")
+          .select("osi_id, nro_sesion, phase, step_key, completed, step_metadata", { count: "exact" })
+          .or("step_metadata->>salon.not.is.null,step_metadata->>salon_id.not.is.null,step_metadata->>is_rescheduled.eq.true")
           .order("osi_id", { ascending: true });
       }, "capacitacion_proceso_steps_with_salon"),
 
@@ -392,7 +397,7 @@ export async function getCoberturaGeograficaData(
           .order("osi_id", { ascending: true });
       }, "capacitacion_osi_notas_salon"),
 
-      // 12. OSI sessions (dates, times, execution status for classroom calendar)
+      // 12. OSI sessions (dates, times, reschedules, execution status for classroom calendar)
       fetchTableParallel<{
         id_osi: number | null;
         nro_sesion: number | null;
@@ -400,10 +405,13 @@ export async function getCoberturaGeograficaData(
         hora_inicio: string | null;
         hora_fin: string | null;
         fecha_ejecutada: string | null;
+        fecha_reagendada?: string | null;
+        hora_reagendada?: string | null;
+        reagenda_count?: number | null;
       }>(() => {
         return supabase
           .from("osi_sesion")
-          .select("id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada", { count: "exact" })
+          .select("id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count", { count: "exact" })
           .order("id_osi", { ascending: true })
           .order("nro_sesion", { ascending: true });
       }, "osi_sesion"),
@@ -432,12 +440,19 @@ export async function getCoberturaGeograficaData(
       }
     }
 
-    // Salon mapping: Proceso steps metadata + Course Evaluations + Audit notes
+    // Salon mapping & reschedule step lookup: Proceso steps metadata + Course Evaluations + Audit notes
     const salonByOsiId = new Map<number, string>();
     const salonByOsiSession = new Map<string, string>();
+    const enProcesoStepByOsiSession = new Map<string, { completed: boolean; step_metadata: Record<string, unknown> | null }>();
 
-    // 1. Proceso steps (tracking or live confirmation)
+    // 1. Proceso steps (tracking, live confirmation, or reschedules)
     for (const step of stepsRows) {
+      if (step.osi_id && step.step_key === "en_proceso") {
+        enProcesoStepByOsiSession.set(`${step.osi_id}_${step.nro_sesion ?? 1}`, {
+          completed: Boolean(step.completed),
+          step_metadata: step.step_metadata,
+        });
+      }
       if (step.osi_id && step.step_metadata && typeof step.step_metadata === "object") {
         const val = step.step_metadata.salon ?? step.step_metadata.salon_id;
         if (typeof val === "string") {
@@ -536,7 +551,7 @@ export async function getCoberturaGeograficaData(
     // Group sessions by id_osi
     const sesionesByOsiId = new Map<number, typeof sesionesRows>();
     for (const s of sesionesRows) {
-      if (!s.id_osi || !s.fecha) continue;
+      if (!s.id_osi || (!s.fecha && !s.fecha_reagendada)) continue;
       const list = sesionesByOsiId.get(s.id_osi);
       if (list) list.push(s);
       else sesionesByOsiId.set(s.id_osi, [s]);
@@ -597,31 +612,52 @@ export async function getCoberturaGeograficaData(
       }
 
       const rawSesiones = sesionesByOsiId.get(o.id_osi) || [];
-      const sesiones: CoberturaOsiSesion[] = rawSesiones
-        .filter((s) => Boolean(s.fecha))
-        .map((s) => {
-          const nro = s.nro_sesion ?? 1;
-          const rawSesSalon = salonByOsiSession.get(`${o.id_osi}_${nro}`);
-          const sesSalon = rawSesSalon ? normalizeSalonName(rawSesSalon) : salon;
-          const sesCanon = sesSalon ? getSalonCanonicalId(sesSalon) : salonCanonicalId;
-          return {
-            nroSesion: nro,
-            fecha: (s.fecha || "").slice(0, 10),
-            horaInicio: s.hora_inicio || null,
-            horaFin: s.hora_fin || null,
-            ejecutada: Boolean(s.fecha_ejecutada),
-            salon: sesSalon,
-            salonCanonicalId: sesCanon,
-          };
+      let hasRescheduledSession = false;
+      const sesiones: CoberturaOsiSesion[] = [];
+      for (const s of rawSesiones) {
+        const nro = s.nro_sesion ?? 1;
+        const stepInfo = enProcesoStepByOsiSession.get(`${o.id_osi}_${nro}`) ?? null;
+        const eff = resolveEffectiveSession({
+          osiSesion: s,
+          stepInfo,
         });
+        if (eff.is_rescheduled) {
+          hasRescheduledSession = true;
+        }
+        if (!eff.fecha) continue;
+        const rawSesSalon = salonByOsiSession.get(`${o.id_osi}_${nro}`);
+        const sesSalon = rawSesSalon ? normalizeSalonName(rawSesSalon) : salon;
+        const sesCanon = sesSalon ? getSalonCanonicalId(sesSalon) : salonCanonicalId;
+        sesiones.push({
+          nroSesion: nro,
+          fecha: eff.fecha.slice(0, 10),
+          horaInicio: eff.hora_inicio || null,
+          horaFin: eff.hora_fin || null,
+          ejecutada: Boolean(s.fecha_ejecutada),
+          reagendada: eff.is_rescheduled,
+          salon: sesSalon,
+          salonCanonicalId: sesCanon,
+        });
+      }
 
       const sesionDates = sesiones.map((s) => s.fecha).filter(Boolean).sort();
-      const effectiveStart = o.fecha_inicio_real || sesionDates[0] || null;
-      const effectiveEnd =
-        o.fecha_fin_real ??
-        (sesionDates.length > 0 ? sesionDates[sesionDates.length - 1] : null) ??
-        o.fecha_inicio_real ??
-        o.fecha_emision;
+      let effectiveStart: string | null;
+      let effectiveEnd: string | null;
+      if (rawSesiones.length > 0 && sesionDates.length === 0) {
+        // Rescheduled without confirmed dates — do not fall back to stale original dates
+        effectiveStart = null;
+        effectiveEnd = null;
+      } else if (hasRescheduledSession && sesionDates.length > 0) {
+        effectiveStart = sesionDates[0];
+        effectiveEnd = sesionDates[sesionDates.length - 1];
+      } else {
+        effectiveStart = o.fecha_inicio_real || sesionDates[0] || null;
+        effectiveEnd =
+          o.fecha_fin_real ??
+          (sesionDates.length > 0 ? sesionDates[sesionDates.length - 1] : null) ??
+          o.fecha_inicio_real ??
+          o.fecha_emision;
+      }
 
       const item: CoberturaOsiItem = {
         idOsi: o.id_osi,

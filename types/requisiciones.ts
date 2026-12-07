@@ -15,6 +15,9 @@ export interface OSISesion {
   id_sesion: number;
   nro_sesion: number | null;
   fecha: string | null;
+  fecha_planificada?: string | null;
+  fecha_reagendada?: string | null;
+  is_rescheduled?: boolean;
   hora_inicio: string | null;
   hora_fin: string | null;
   costo_traslado: number | null;

@@ -30,6 +30,7 @@ import {
   resolveInternaApprovalGerencia,
 } from "@/lib/requisiciones-gerencia";
 import { markRequisicionEnviadaAdminForSessions } from "@/app/actions/capacitacion-proceso-steps";
+import { resolveEffectiveSession } from "@/lib/osi-utils";
 
 // Build a JSON snapshot of the editable content fields of a requisicion record.
 // Captured at creation and on every creator save (so it always reflects the
@@ -453,7 +454,7 @@ export const getAllOsiSessions = unstable_cache(
     const supabase = await createAdminClient();
     const { data, error } = await supabase
       .from("osi_sesion")
-      .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin")
+      .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_reagendada, hora_reagendada, reagenda_count, fecha_ejecutada")
       .order("id_osi", { ascending: true })
       .order("nro_sesion", { ascending: true });
 
@@ -461,14 +462,33 @@ export const getAllOsiSessions = unstable_cache(
       console.error("Error fetching OSI sessions:", error);
       return [];
     }
-    return data as {
-      id: number;
-      id_osi: number;
-      nro_sesion: number;
-      fecha: string | null;
-      hora_inicio: string | null;
-      hora_fin: string | null;
-    }[];
+    return (
+      (data || []) as Array<{
+        id: number;
+        id_osi: number;
+        nro_sesion: number;
+        fecha: string | null;
+        hora_inicio: string | null;
+        hora_fin: string | null;
+        fecha_reagendada?: string | null;
+        hora_reagendada?: string | null;
+        reagenda_count?: number | null;
+        fecha_ejecutada?: string | null;
+      }>
+    ).map((s) => {
+      const eff = resolveEffectiveSession({ osiSesion: s });
+      return {
+        id: s.id,
+        id_osi: s.id_osi,
+        nro_sesion: s.nro_sesion,
+        fecha: eff.fecha,
+        fecha_planificada: eff.fecha_planificada,
+        fecha_reagendada: eff.fecha_reagendada,
+        is_rescheduled: eff.is_rescheduled,
+        hora_inicio: eff.hora_inicio,
+        hora_fin: eff.hora_fin,
+      };
+    });
   },
   ["osi-sessions-all"],
   { tags: ["osi-numbers"], revalidate: 300 }

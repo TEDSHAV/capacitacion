@@ -294,18 +294,27 @@ export async function getSurveyTabulacionData(
     const osiSurveyData = await getOSIDataForSurvey(osiId, nroSesion);
     const facilitador_nombre = osiSurveyData?.facilitador_nombre || "";
 
-    // If specific session requested, resolve session date from osi_sesion
+    // If specific session requested, resolve session date from osi_sesion (preferring actual/rescheduled)
     let fechaInicio = osi.fecha_inicio_real;
     if (nroSesion !== undefined) {
       const { data: sesionData } = await supabase
         .from("osi_sesion")
-        .select("fecha")
+        .select("fecha, fecha_reagendada, fecha_ejecutada")
         .eq("id_osi", osiId)
         .eq("nro_sesion", nroSesion)
         .maybeSingle();
 
-      if (sesionData?.fecha) {
-        fechaInicio = sesionData.fecha;
+      const sesRow = sesionData as {
+        fecha?: string | null;
+        fecha_reagendada?: string | null;
+        fecha_ejecutada?: string | null;
+      } | null;
+      const resolvedSesDate =
+        sesRow?.fecha_ejecutada ||
+        sesRow?.fecha_reagendada ||
+        sesRow?.fecha;
+      if (resolvedSesDate) {
+        fechaInicio = resolvedSesDate;
       }
     }
 

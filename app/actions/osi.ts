@@ -19,6 +19,7 @@ import {
   type BuildOsiPreviewInput,
   type OsiPreviewData,
 } from "@/lib/osi-formato";
+import { resolveEffectiveSession, type RawOsiSesionDateFields } from "@/lib/osi-utils";
 
 // Cached server actions for better performance
 const getCachedOSIUsuarios = cache(async () => {
@@ -243,6 +244,90 @@ export async function getOSIStatuses() {
 }
 
 // Get OSIs for management page with comprehensive filters
+/**
+ * Overlay effective rescheduled dates from `osi_sesion` and `capacitacion_proceso_steps`
+ * onto a page of OSIManagement rows so lists and tracking show the active rescheduled date
+ * in `fecha_inicio_real` / `fecha_fin_real`.
+ */
+async function overlayRescheduledDatesOnOsis(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  osis: OSIManagement[],
+): Promise<void> {
+  const osiIds = osis.map((o) => o.id_osi).filter((id) => Number.isFinite(id) && id > 0);
+  if (osiIds.length === 0) return;
+
+  try {
+    const [sesRes, stepsRes] = await Promise.all([
+      supabase
+        .from("osi_sesion")
+        .select("id_osi, nro_sesion, fecha, fecha_reagendada, reagenda_count, fecha_ejecutada")
+        .in("id_osi", osiIds),
+      supabase
+        .from("capacitacion_proceso_steps")
+        .select("osi_id, nro_sesion, completed, step_metadata")
+        .in("osi_id", osiIds)
+        .eq("phase", "ejecucion")
+        .eq("step_key", "en_proceso"),
+    ]);
+
+    const sesByOsi = new Map<number, Array<RawOsiSesionDateFields & { nro_sesion: number }>>();
+    for (const s of (sesRes.data || []) as Array<RawOsiSesionDateFields & { id_osi: number; nro_sesion: number }>) {
+      const list = sesByOsi.get(s.id_osi) || [];
+      list.push(s);
+      sesByOsi.set(s.id_osi, list);
+    }
+
+    const stepByOsiSes = new Map<string, { completed: boolean; step_metadata: Record<string, unknown> | null }>();
+    for (const st of (stepsRes.data || []) as Array<{
+      osi_id: number;
+      nro_sesion: number;
+      completed: boolean;
+      step_metadata: Record<string, unknown> | null;
+    }>) {
+      stepByOsiSes.set(`${st.osi_id}:${st.nro_sesion ?? 1}`, {
+        completed: Boolean(st.completed),
+        step_metadata: st.step_metadata,
+      });
+    }
+
+    for (const osi of osis) {
+      const sesList = sesByOsi.get(osi.id_osi) || [];
+      let hasReschedule = false;
+      const effDates: string[] = [];
+
+      if (sesList.length > 0) {
+        for (const s of sesList) {
+          const stepInfo = stepByOsiSes.get(`${osi.id_osi}:${s.nro_sesion ?? 1}`) ?? null;
+          const eff = resolveEffectiveSession({ osiSesion: s, stepInfo });
+          if (eff.is_rescheduled) hasReschedule = true;
+          if (eff.fecha) effDates.push(eff.fecha.slice(0, 10));
+        }
+      } else {
+        const stepInfo = stepByOsiSes.get(`${osi.id_osi}:1`) ?? null;
+        const eff = resolveEffectiveSession({
+          osiSesion: null,
+          stepInfo,
+          fallbackFecha: osi.fecha_inicio_real,
+        });
+        if (eff.is_rescheduled) {
+          hasReschedule = true;
+          if (eff.fecha) effDates.push(eff.fecha.slice(0, 10));
+        }
+      }
+
+      if (hasReschedule) {
+        effDates.sort();
+        osi.fecha_planificada_original = osi.fecha_inicio_real;
+        osi.fecha_inicio_real = effDates[0] ?? "";
+        osi.fecha_fin_real = effDates[effDates.length - 1] ?? "";
+        osi.is_rescheduled = true;
+      }
+    }
+  } catch (err) {
+    console.warn("[osi.ts] Non-fatal error overlaying rescheduled dates:", err);
+  }
+}
+
 export async function getOSIsForManagement(
   filters: OSIFilters = {},
   page = 1,
@@ -490,6 +575,8 @@ export async function getOSIsForManagement(
       } as OSIManagement;
     });
 
+    await overlayRescheduledDatesOnOsis(supabase, enrichedOSIs);
+
     return {
       osis: enrichedOSIs,
       totalCount: count || 0,
@@ -710,6 +797,8 @@ export async function getOSIsForGestionOSI(
         o.certificado_impreso = certMap.get(o.id_osi) ?? false;
       }
     }
+
+    await overlayRescheduledDatesOnOsis(supabase, enrichedOSIs);
 
     return {
       osis: enrichedOSIs,

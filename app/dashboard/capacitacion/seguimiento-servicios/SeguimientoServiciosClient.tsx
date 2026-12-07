@@ -1590,13 +1590,26 @@ export default function SeguimientoServiciosClient({
               const sessionSteps: Record<string, ProcesoStepRecord> = osiStepsMap.get(currentNroSesion) || {};
               const completedCount = Object.values(sessionSteps).filter((s) => s.completed).length;
 
-              const isAnySessionRescheduled = Array.from(osiStepsMap.values()).some((sMap) => {
-                const meta = (sMap as Record<string, ProcesoStepRecord>)["en_proceso"]?.step_metadata as Record<string, unknown> | undefined;
-                return meta?.is_rescheduled === true && !(sMap as Record<string, ProcesoStepRecord>)["en_proceso"]?.completed;
-              });
+              const isAnySessionRescheduled =
+                Array.from(osiStepsMap.values()).some((sMap) => {
+                  const meta = (sMap as Record<string, ProcesoStepRecord>)["en_proceso"]?.step_metadata as Record<string, unknown> | undefined;
+                  return meta?.is_rescheduled === true && !(sMap as Record<string, ProcesoStepRecord>)["en_proceso"]?.completed;
+                }) ||
+                sessions.some((s) => {
+                  if (!s.is_rescheduled) return false;
+                  const sMap = osiStepsMap.get(s.nro_sesion ?? 1);
+                  return !sMap?.["en_proceso"]?.completed;
+                });
 
+              const currentSessionObj = sessions.find((s) => (s.nro_sesion ?? 1) === currentNroSesion);
               const currentSessionMeta = (sessionSteps["en_proceso"]?.step_metadata as Record<string, unknown> | undefined) || {};
-              const isCurrentSessionRescheduled = currentSessionMeta.is_rescheduled === true && !sessionSteps["en_proceso"]?.completed;
+              const isStepRescheduled = currentSessionMeta.is_rescheduled === true && !sessionSteps["en_proceso"]?.completed;
+              const isShellSessionRescheduled = Boolean(currentSessionObj?.is_rescheduled) && !sessionSteps["en_proceso"]?.completed;
+              const isCurrentSessionRescheduled = isStepRescheduled || isShellSessionRescheduled;
+              const effectiveRescheduledDate =
+                (typeof currentSessionMeta.new_date === "string" && currentSessionMeta.new_date) ||
+                currentSessionObj?.fecha_reagendada ||
+                null;
               const unmarkReason = (currentSessionMeta.unmark_reason as string) || (sessionSteps["en_proceso"]?.notes as string) || "";
               const currentSalon = (currentSessionMeta.salon as string | undefined) || null;
               const isShaDetected = isShaLocation(osi.direccion_ejecucion, osi.sede) || Boolean(currentSalon);
@@ -1732,21 +1745,29 @@ export default function SeguimientoServiciosClient({
                                     ? `Sesión ${currentNroSesion} Re-agendada`
                                     : "Servicio Re-agendado"}
                                 </span>
-                                {typeof currentSessionMeta.new_date === "string" && currentSessionMeta.new_date ? (
+                                {effectiveRescheduledDate ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-900 font-semibold text-[11px]">
                                     <Calendar className="w-3 h-3 text-amber-700" />
-                                    Nueva fecha: {formatDate(currentSessionMeta.new_date)}
+                                    Nueva fecha: {formatDate(effectiveRescheduledDate)}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] italic border border-amber-200">
                                     Fecha por confirmar
                                   </span>
                                 )}
+                                {currentSessionObj?.fecha_planificada &&
+                                  currentSessionObj.fecha_planificada !== effectiveRescheduledDate && (
+                                    <span className="text-[11px] text-amber-700">
+                                      (Planificada original: {formatDate(currentSessionObj.fecha_planificada)})
+                                    </span>
+                                  )}
                               </div>
-                              <div className="text-amber-800 break-words mt-0.5">
-                                <span className="font-medium text-amber-900">Motivo: </span>
-                                {unmarkReason || "Pendiente de reprogramación"}
-                              </div>
+                              {(unmarkReason || isStepRescheduled) && (
+                                <div className="text-amber-800 break-words mt-0.5">
+                                  <span className="font-medium text-amber-900">Motivo: </span>
+                                  {unmarkReason || "Pendiente de reprogramación"}
+                                </div>
+                              )}
                               {typeof currentSessionMeta.unmarked_at === "string" && (
                                 <span className="block text-[10px] text-amber-700/80 mt-0.5">
                                   Registrado el {formatDate(currentSessionMeta.unmarked_at)}
@@ -1754,16 +1775,18 @@ export default function SeguimientoServiciosClient({
                               )}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRestoreToActivos(osi.id_osi, currentNroSesion);
-                            }}
-                            className="text-xs font-semibold px-3 py-1 bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-lg transition-colors shadow-sm flex-shrink-0"
-                          >
-                            Restaurar a Activos
-                          </button>
+                          {isStepRescheduled && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRestoreToActivos(osi.id_osi, currentNroSesion);
+                              }}
+                              className="text-xs font-semibold px-3 py-1 bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 rounded-lg transition-colors shadow-sm flex-shrink-0"
+                            >
+                              Restaurar a Activos
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -1888,7 +1911,9 @@ export default function SeguimientoServiciosClient({
                             {sessions.map((s) => {
                               const sesSteps = osiStepsMap.get(s.nro_sesion) || {};
                               const sesMeta = (sesSteps["en_proceso"]?.step_metadata as Record<string, unknown> | undefined) || {};
-                              const isSesRescheduled = sesMeta.is_rescheduled === true && !sesSteps["en_proceso"]?.completed;
+                              const isSesRescheduled =
+                                (sesMeta.is_rescheduled === true || Boolean(s.is_rescheduled)) &&
+                                !sesSteps["en_proceso"]?.completed;
                               const isCurrent = currentNroSesion === s.nro_sesion;
                               const executedDate =
                                 sesSteps["en_proceso"]?.completed &&
@@ -1899,7 +1924,7 @@ export default function SeguimientoServiciosClient({
                               const rescheduledDate =
                                 isSesRescheduled && typeof sesMeta.new_date === "string" && sesMeta.new_date
                                   ? sesMeta.new_date
-                                  : null;
+                                  : (s.fecha_reagendada || null);
                               const tabDate = executedDate || rescheduledDate || s.fecha;
 
                               return (

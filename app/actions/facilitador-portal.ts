@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { optimizeDocumentImage, optimizePdfToImage, isHeicBuffer } from "@/lib/image-optimization.server";
 import { OSIAttachment } from "@/types";
 import { signSession, verifySession } from "@/lib/session-signing";
-import { getSessionCount } from "@/lib/osi-utils";
+import { getSessionCount, resolveEffectiveSession } from "@/lib/osi-utils";
 import { getOsiSessionInfo } from "./osi-facilitador-assignments";
 import { notifyCapacitacionUsersOfUpload } from "./facilitador-notifications";
 import { syncOsiEjecutadoToShell } from "@/lib/sync/sync-osi-estatus";
@@ -312,7 +312,7 @@ export async function getAssignedOSIs(facilitadorId: number) {
     const [osiSessionsRes, attachmentsRes, certsRes] = await Promise.all([
       supabase
         .from("osi_sesion")
-        .select("id_osi, nro_sesion, fecha, fecha_ejecutada, hora_inicio, hora_fin")
+        .select("id_osi, nro_sesion, fecha, fecha_ejecutada, hora_inicio, hora_fin, fecha_reagendada, hora_reagendada, reagenda_count")
         .in("id_osi", allOsiIds)
         .order("nro_sesion", { ascending: true }),
       supabase
@@ -360,13 +360,32 @@ export async function getAssignedOSIs(facilitadorId: number) {
       nro_sesion: number;
       fecha: string | null;
       fecha_ejecutada: string | null;
+      is_rescheduled?: boolean;
       hora_inicio?: string | null;
       hora_fin?: string | null;
     }>>();
 
-    for (const s of osiSessionsRes.data || []) {
+    for (const s of (osiSessionsRes.data || []) as Array<{
+      id_osi: number;
+      nro_sesion: number;
+      fecha: string | null;
+      fecha_ejecutada: string | null;
+      hora_inicio: string | null;
+      hora_fin: string | null;
+      fecha_reagendada?: string | null;
+      hora_reagendada?: string | null;
+      reagenda_count?: number | null;
+    }>) {
+      const eff = resolveEffectiveSession({ osiSesion: s });
       const list = sessionsListByOsi.get(s.id_osi) || [];
-      list.push(s);
+      list.push({
+        nro_sesion: s.nro_sesion,
+        fecha: eff.fecha,
+        fecha_ejecutada: s.fecha_ejecutada,
+        is_rescheduled: eff.is_rescheduled,
+        hora_inicio: eff.hora_inicio,
+        hora_fin: eff.hora_fin,
+      });
       sessionsListByOsi.set(s.id_osi, list);
     }
 
@@ -393,10 +412,17 @@ export async function getAssignedOSIs(facilitadorId: number) {
       let display_date_label: string | null = null;
       let display_date_type: "single" | "next_pending" | "last_executed" | "fallback" = "fallback";
 
+      const hasUnconfirmedReschedule = relevantSessions.some(
+        (s) => s.is_rescheduled && !s.fecha && !s.fecha_ejecutada,
+      );
+
       if (relevantSessions.length === 1) {
         // Single session: exact execution date (planned or executed)
         const s = relevantSessions[0];
-        display_date = s.fecha_ejecutada || s.fecha || osi.fecha_inicio_real || osi.fecha_emision || null;
+        display_date =
+          s.fecha_ejecutada ||
+          s.fecha ||
+          (s.is_rescheduled ? null : osi.fecha_inicio_real || osi.fecha_emision || null);
         display_date_label = `Sesión ${s.nro_sesion}`;
         display_date_type = "single";
       } else if (relevantSessions.length > 1) {
@@ -404,7 +430,10 @@ export async function getAssignedOSIs(facilitadorId: number) {
         const unexecuted = relevantSessions.filter((s) => !s.fecha_ejecutada);
         if (unexecuted.length > 0) {
           const next = unexecuted[0];
-          display_date = next.fecha || next.fecha_ejecutada || osi.fecha_inicio_real || null;
+          display_date =
+            next.fecha ||
+            next.fecha_ejecutada ||
+            (next.is_rescheduled ? null : osi.fecha_inicio_real || null);
           display_date_label = `Próx: Sesión ${next.nro_sesion}`;
           display_date_type = "next_pending";
         } else {
@@ -416,7 +445,7 @@ export async function getAssignedOSIs(facilitadorId: number) {
       }
 
       // Safe fallback if osi_sesion rows were missing
-      if (!display_date) {
+      if (!display_date && !hasUnconfirmedReschedule) {
         display_date =
           osi.fecha_inicio_real ||
           (Array.isArray(osi.sesiones_programadas) && osi.sesiones_programadas[0]?.fecha) ||
@@ -453,7 +482,12 @@ export async function getAssignedOSIs(facilitadorId: number) {
         const isSessionCompleted = (hasAsist && hasFotos && partStatus === "final") || isReceived;
 
         let sessionDate = found?.fecha_ejecutada || found?.fecha || null;
-        if (!sessionDate && Array.isArray(osi.sesiones_programadas) && osi.sesiones_programadas[n - 1]?.fecha) {
+        if (
+          !sessionDate &&
+          !found?.is_rescheduled &&
+          Array.isArray(osi.sesiones_programadas) &&
+          osi.sesiones_programadas[n - 1]?.fecha
+        ) {
           sessionDate = osi.sesiones_programadas[n - 1].fecha;
         }
 

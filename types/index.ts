@@ -1127,6 +1127,8 @@ export interface OSIManagement {
   num_participants?: number;
   is_manual_batch?: boolean;
   has_acknowledgment?: boolean;
+  is_rescheduled?: boolean;
+  fecha_planificada_original?: string | null;
 }
 
 // Per-session data from v_osi_formato_completo.desglose_recursos_sesiones
@@ -1135,6 +1137,9 @@ export interface OSISesion {
   id_sesion: number;
   nro_sesion: number | null;
   fecha: string | null;
+  fecha_planificada?: string | null;
+  fecha_reagendada?: string | null;
+  is_rescheduled?: boolean;
   hora_inicio: string | null;
   hora_fin: string | null;
   costo_traslado: number | null;

@@ -658,7 +658,8 @@ export default function AssignFacilitadorModal({
     if (nroSesion === null) return "Todas las sesiones";
     const detail = sessionDetails.find((s) => s.nro_sesion === nroSesion);
     const dateTxt = detail?.fecha ? formatSessionDate(detail.fecha) : "Fecha por confirmar";
-    return `Sesión ${nroSesion} (${dateTxt})`;
+    const prefix = detail?.is_rescheduled ? "Reagendada: " : "";
+    return `Sesión ${nroSesion} (${prefix}${dateTxt})`;
   };
 
 
@@ -898,6 +899,7 @@ export default function AssignFacilitadorModal({
                             {Array.from({ length: effectiveSessionCount }, (_, i) => i + 1).map((n) => {
                               const detail = sessionDetails.find((s) => s.nro_sesion === n);
                               const dateTxt = detail?.fecha ? formatSessionDate(detail.fecha) : "Fecha por confirmar";
+                              const dateDisplay = detail?.is_rescheduled ? `Reagendada: ${dateTxt}` : dateTxt;
 
                               const takenByOther = otherAssignments.find(
                                 (a) => a.nro_sesion === n || a.nro_sesion === null,
@@ -916,7 +918,7 @@ export default function AssignFacilitadorModal({
                                 statusTxt = "Ya asignada a este facilitador";
                               }
 
-                              const label = `Sesión ${n} (${dateTxt}) — ${statusTxt}`;
+                              const label = `Sesión ${n} (${dateDisplay}) — ${statusTxt}`;
 
                               return (
                                 <SelectItem key={n} value={n.toString()} disabled={isDisabled}>

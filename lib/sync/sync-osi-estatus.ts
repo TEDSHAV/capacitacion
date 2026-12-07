@@ -51,20 +51,35 @@ export async function resolveOsiSesion(
   admin: Awaited<ReturnType<typeof createAdminClient>>,
   osiId: number,
   nroSesion: number,
-): Promise<{ id: number; fecha: string | null; hora_inicio: string | null } | null> {
+): Promise<{
+  id: number;
+  fecha: string | null;
+  hora_inicio: string | null;
+  fecha_reagendada: string | null;
+  hora_reagendada: string | null;
+} | null> {
   // 1. Try existing osi_sesion row
   const { data: existing, error } = await admin
     .from("osi_sesion")
-    .select("id, fecha, hora_inicio")
+    .select("id, fecha, hora_inicio, fecha_reagendada, hora_reagendada")
     .eq("id_osi", osiId)
     .eq("nro_sesion", nroSesion)
     .maybeSingle();
 
   if (!error && existing) {
+    const row = existing as {
+      id: number;
+      fecha: string | null;
+      hora_inicio: string | null;
+      fecha_reagendada?: string | null;
+      hora_reagendada?: string | null;
+    };
     return {
-      id: existing.id as number,
-      fecha: existing.fecha as string | null,
-      hora_inicio: existing.hora_inicio as string | null,
+      id: row.id,
+      fecha: row.fecha,
+      hora_inicio: row.hora_inicio,
+      fecha_reagendada: row.fecha_reagendada ?? null,
+      hora_reagendada: row.hora_reagendada ?? null,
     };
   }
 
@@ -120,6 +135,8 @@ export async function resolveOsiSesion(
     id: inserted.id as number,
     fecha: inserted.fecha as string | null,
     hora_inicio: inserted.hora_inicio as string | null,
+    fecha_reagendada: null,
+    hora_reagendada: null,
   };
 }
 
@@ -277,7 +294,12 @@ export async function syncOsiEjecutadoToShell(
       // 2. Update osi_sesion execution date columns
       const todayStr = new Date().toISOString().split("T")[0];
       const fechaEjecutada = completed
-        ? (sessionDate?.split("T")[0] || session.fecha?.split("T")[0] || todayStr)
+        ? (
+            sessionDate?.split("T")[0] ||
+            session.fecha_reagendada?.split("T")[0] ||
+            session.fecha?.split("T")[0] ||
+            todayStr
+          )
         : null;
 
       const { error: sesionError } = await admin
@@ -285,7 +307,7 @@ export async function syncOsiEjecutadoToShell(
         .update({
           fecha_ejecutada: fechaEjecutada,
           ejecutada_en_fecha_planificada: completed
-            ? (sessionDate?.split("T")[0] === session.fecha?.split("T")[0] || !sessionDate)
+            ? fechaEjecutada === session.fecha?.split("T")[0]
             : null,
         })
         .eq("id", session.id);

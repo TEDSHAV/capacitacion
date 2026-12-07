@@ -22,7 +22,7 @@ import {
 } from "@/lib/sync/sync-osi-estatus";
 import { addOsiNota } from "@/app/actions/capacitacion-osi-notas";
 import { createOsiComment } from "@/lib/comments/create-osi-comment";
-import { getSessionCount } from "@/lib/osi-utils";
+import { getSessionCount, resolveEffectiveSession, type RawOsiSesionDateFields } from "@/lib/osi-utils";
 
 /**
  * Returns current date in Venezuela timezone (America/Caracas, UTC-4) as YYYY-MM-DD.
@@ -59,14 +59,17 @@ export interface ListaAsistenciaInfo {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+type OsiSesionRowFull = RawOsiSesionDateFields & {
+  id?: number;
+  nro_sesion: number;
+};
+
 /**
  * Resolve the sessions for an OSI using a priority fallback chain:
  *   1. desglose_recursos_sesiones (JSONB array on the view — has costs)
  *   2. sesiones_programadas (JSONB array on ejecucion_osi)
  *   3. osi_sesion table (relational fallback)
- * Returns an array of { nro_sesion, fecha, hora_inicio, hora_fin }.
- * If the OSI has contracted sessions (via getSessionCount) that do not yet
- * have dates, they are padded with fecha: null so they remain visible in tracking/assignments.
+ * Always overlays effective rescheduled dates from osi_sesion / capacitacion_proceso_steps.
  */
 function resolveSessions(
   osi: {
@@ -75,7 +78,8 @@ function resolveSessions(
     sesiones_ejecucion?: number | null;
     sesiones_solped?: number | null;
   },
-  osiSesionRows?: { nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[],
+  osiSesionRows?: OsiSesionRowFull[],
+  osiStepsMap?: Map<number, Map<string, ProcesoStepRecord>>,
 ): { nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[] {
   let resolved: { nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[] = [];
 
@@ -104,9 +108,9 @@ function resolveSessions(
   } else if (osiSesionRows && osiSesionRows.length > 0) {
     resolved = osiSesionRows.map((s) => ({
       nro_sesion: s.nro_sesion,
-      fecha: s.fecha,
-      hora_inicio: s.hora_inicio,
-      hora_fin: s.hora_fin,
+      fecha: s.fecha ?? null,
+      hora_inicio: s.hora_inicio ?? null,
+      hora_fin: s.hora_fin ?? null,
     }));
   } else {
     resolved = [{ nro_sesion: 1, fecha: null, hora_inicio: null, hora_fin: null }];
@@ -129,12 +133,29 @@ function resolveSessions(
     resolved.sort((a, b) => (a.nro_sesion ?? 0) - (b.nro_sesion ?? 0));
   }
 
-  return resolved;
+  const osiSesByNro = new Map((osiSesionRows || []).map((r) => [r.nro_sesion, r]));
+  return resolved.map((s) => {
+    const osiSes = osiSesByNro.get(s.nro_sesion) ?? null;
+    const enProcStep = osiStepsMap?.get(s.nro_sesion)?.get("en_proceso") ?? null;
+    const eff = resolveEffectiveSession({
+      osiSesion: osiSes,
+      stepInfo: enProcStep,
+      fallbackFecha: s.fecha,
+      fallbackHoraInicio: s.hora_inicio,
+      fallbackHoraFin: s.hora_fin,
+    });
+    return {
+      nro_sesion: s.nro_sesion,
+      fecha: eff.fecha,
+      hora_inicio: eff.hora_inicio,
+      hora_fin: eff.hora_fin,
+    };
+  });
 }
 
 /**
  * Build an OSISesion[] for an OSI using the same priority chain as getOSISessions,
- * but reusing pre-fetched osi_sesion rows instead of issuing a new query.
+ * reusing pre-fetched osi_sesion rows and overlaying effective rescheduled dates.
  */
 function toOSISessions(
   osi: {
@@ -143,7 +164,8 @@ function toOSISessions(
     sesiones_ejecucion?: number | null;
     sesiones_solped?: number | null;
   },
-  osiSesionRows?: { id: number; nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[],
+  osiSesionRows?: OsiSesionRowFull[],
+  osiStepsMap?: Map<number, Map<string, ProcesoStepRecord>>,
 ): OSISesion[] {
   let resolved: OSISesion[] = [];
 
@@ -170,12 +192,12 @@ function toOSISessions(
     });
   } else if (osiSesionRows && osiSesionRows.length > 0) {
     resolved = osiSesionRows.map((s) => ({
-      id: s.id,
-      id_sesion: s.id,
+      id: s.id ?? s.nro_sesion,
+      id_sesion: s.id ?? s.nro_sesion,
       nro_sesion: s.nro_sesion,
-      fecha: s.fecha,
-      hora_inicio: s.hora_inicio,
-      hora_fin: s.hora_fin,
+      fecha: s.fecha ?? null,
+      hora_inicio: s.hora_inicio ?? null,
+      hora_fin: s.hora_fin ?? null,
       costo_traslado: null,
       costo_impresion_material: null,
       horas_honorarios_instructor: null,
@@ -222,7 +244,28 @@ function toOSISessions(
     resolved.sort((a, b) => (a.nro_sesion ?? 0) - (b.nro_sesion ?? 0));
   }
 
-  return resolved;
+  const osiSesByNro = new Map((osiSesionRows || []).map((r) => [r.nro_sesion, r]));
+  return resolved.map((s) => {
+    const nro = s.nro_sesion ?? 1;
+    const osiSes = osiSesByNro.get(nro) ?? null;
+    const enProcStep = osiStepsMap?.get(nro)?.get("en_proceso") ?? null;
+    const eff = resolveEffectiveSession({
+      osiSesion: osiSes,
+      stepInfo: enProcStep,
+      fallbackFecha: s.fecha,
+      fallbackHoraInicio: s.hora_inicio,
+      fallbackHoraFin: s.hora_fin,
+    });
+    return {
+      ...s,
+      fecha: eff.fecha,
+      fecha_planificada: eff.fecha_planificada,
+      fecha_reagendada: eff.fecha_reagendada,
+      is_rescheduled: eff.is_rescheduled,
+      hora_inicio: eff.hora_inicio,
+      hora_fin: eff.hora_fin,
+    };
+  });
 }
 
 // ─── Step CRUD ───────────────────────────────────────────────────────────────
@@ -568,17 +611,7 @@ export async function autoAdvanceEjecucionSteps(
 
     // Fetch osi_sesion rows and existing step rows in parallel for all OSIs
     const osiIds = osis.map((o) => o.id_osi);
-    const osiSesionByOsi = new Map<
-      number,
-      {
-        id: number;
-        nro_sesion: number;
-        fecha: string | null;
-        hora_inicio: string | null;
-        hora_fin: string | null;
-        fecha_ejecutada: string | null;
-      }[]
-    >();
+    const osiSesionByOsi = new Map<number, OsiSesionRowFull[]>();
     let existingSteps: ProcesoStepRecord[] | null = null;
     const osiSingleFacilitador = new Set<number>();
 
@@ -606,7 +639,7 @@ export async function autoAdvanceEjecucionSteps(
       const [sesionResult, stepsResult, assignmentsResult, ejecResult] = await Promise.all([
         admin
           .from("osi_sesion")
-          .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada")
+          .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count")
           .in("id_osi", osiIds)
           .order("nro_sesion", { ascending: true }),
         admin
@@ -674,15 +707,7 @@ export async function autoAdvanceEjecucionSteps(
       }
 
       if (sesionResult.data) {
-        for (const row of sesionResult.data as {
-          id: number;
-          id_osi: number;
-          nro_sesion: number;
-          fecha: string | null;
-          hora_inicio: string | null;
-          hora_fin: string | null;
-          fecha_ejecutada: string | null;
-        }[]) {
+        for (const row of sesionResult.data as (OsiSesionRowFull & { id_osi: number })[]) {
           const list = osiSesionByOsi.get(row.id_osi) || [];
           list.push({
             id: row.id,
@@ -691,6 +716,9 @@ export async function autoAdvanceEjecucionSteps(
             hora_inicio: row.hora_inicio,
             hora_fin: row.hora_fin,
             fecha_ejecutada: row.fecha_ejecutada,
+            fecha_reagendada: row.fecha_reagendada ?? null,
+            hora_reagendada: row.hora_reagendada ?? null,
+            reagenda_count: row.reagenda_count ?? 0,
           });
           osiSesionByOsi.set(row.id_osi, list);
         }
@@ -740,11 +768,10 @@ export async function autoAdvanceEjecucionSteps(
 
     for (const osi of osis) {
       const osiSesionRows = osiSesionByOsi.get(osi.id_osi);
-      const sessions = resolveSessions(osi, osiSesionRows);
-      // Build OSISesion[] mirroring getOSISessions priority logic
-      sessionsByOsi.set(osi.id_osi, toOSISessions(osi, osiSesionRows));
-
       const osiStepsMap = stepsLookup.get(osi.id_osi) || new Map();
+      const sessions = resolveSessions(osi, osiSesionRows, osiStepsMap);
+      // Build OSISesion[] mirroring getOSISessions priority logic
+      sessionsByOsi.set(osi.id_osi, toOSISessions(osi, osiSesionRows, osiStepsMap));
 
       // Collect missing step rows for batch seeding (replaces sequential ensureProcesoStepsExist calls)
       for (const session of sessions) {
@@ -936,7 +963,8 @@ export async function autoAdvanceEjecucionSteps(
           if (stepRec?.completed) {
             const list = enProcesoUpsertsByOsi.get(osi.id_osi) || [];
             if (!list.some((x) => x.nro_sesion === sesRow.nro_sesion)) {
-              list.push({ nro_sesion: sesRow.nro_sesion, sessionDate: sesRow.fecha });
+              const effDate = resolveEffectiveSession({ osiSesion: sesRow }).fecha;
+              list.push({ nro_sesion: sesRow.nro_sesion, sessionDate: effDate });
               enProcesoUpsertsByOsi.set(osi.id_osi, list);
             }
           }
@@ -2159,66 +2187,34 @@ export async function getOSISessions(
     sesiones_programadas?: unknown[] | null;
   },
 ): Promise<OSISesion[]> {
-  // 1. desglose_recursos_sesiones
-  const desglose = fallback?.desglose_recursos_sesiones;
-  if (Array.isArray(desglose) && desglose.length > 0) {
-    return desglose as OSISesion[];
-  }
-
-  // 2. sesiones_programadas
-  const programadas = fallback?.sesiones_programadas;
-  if (Array.isArray(programadas) && programadas.length > 0) {
-    return programadas.map((s, i) => {
-      const row = s as Record<string, unknown>;
-      return {
-        id: i,
-        id_sesion: i + 1,
-        nro_sesion: (row.nro_sesion as number) ?? i + 1,
-        fecha: (row.fecha as string) ?? null,
-        hora_inicio: (row.hora_inicio as string) ?? null,
-        hora_fin: (row.hora_fin as string) ?? null,
-        costo_traslado: null,
-        costo_impresion_material: null,
-        horas_honorarios_instructor: null,
-        tarifa_hora_honorarios: null,
-        costo_honorarios_instructor: null,
-      };
-    });
-  }
-
-  // 3. osi_sesion table
+  let osiSesionRows: OsiSesionRowFull[] = [];
+  const stepsByNro = new Map<number, Map<string, ProcesoStepRecord>>();
   try {
     const admin = await createAdminClient();
-    const { data } = await admin
-      .from("osi_sesion")
-      .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin")
-      .eq("id_osi", osiId)
-      .order("nro_sesion", { ascending: true });
-
-    return ((data || []) as Array<{
-      id: number;
-      id_osi: number;
-      nro_sesion: number;
-      fecha: string;
-      hora_inicio: string | null;
-      hora_fin: string | null;
-    }>).map((s) => ({
-      id: s.id,
-      id_sesion: s.id,
-      nro_sesion: s.nro_sesion,
-      fecha: s.fecha,
-      hora_inicio: s.hora_inicio,
-      hora_fin: s.hora_fin,
-      costo_traslado: null,
-      costo_impresion_material: null,
-      horas_honorarios_instructor: null,
-      tarifa_hora_honorarios: null,
-      costo_honorarios_instructor: null,
-    }));
+    const [sesRes, stepsRes] = await Promise.all([
+      admin
+        .from("osi_sesion")
+        .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_reagendada, hora_reagendada, reagenda_count, fecha_ejecutada")
+        .eq("id_osi", osiId)
+        .order("nro_sesion", { ascending: true }),
+      admin
+        .from("capacitacion_proceso_steps")
+        .select("*")
+        .eq("osi_id", osiId)
+        .eq("phase", "ejecucion")
+        .eq("step_key", "en_proceso"),
+    ]);
+    osiSesionRows = (sesRes.data || []) as OsiSesionRowFull[];
+    for (const st of (stepsRes.data || []) as ProcesoStepRecord[]) {
+      const m = new Map<string, ProcesoStepRecord>();
+      m.set(st.step_key, st);
+      stepsByNro.set(st.nro_sesion, m);
+    }
   } catch (err) {
     console.error("Error fetching osi_sesion:", err);
-    return [];
   }
+
+  return toOSISessions(fallback || {}, osiSesionRows, stepsByNro);
 }
 
 // ─── Bulk backfill for completed OSIs ─────────────────────────────────────────
@@ -2257,17 +2253,26 @@ export async function bulkCompleteStepsForFinishedOsis(): Promise<{
 
     // 2. Fetch osi_sesion rows as fallback for session dates
     const osiIds = osis.map((o: any) => o.id_osi);
-    const osiSesionByOsi = new Map<number, { nro_sesion: number; fecha: string | null; hora_inicio: string | null; hora_fin: string | null }[]>();
+    const osiSesionByOsi = new Map<number, OsiSesionRowFull[]>();
     try {
       const { data: sesionRows } = await admin
         .from("osi_sesion")
-        .select("id_osi, nro_sesion, fecha, hora_inicio, hora_fin")
+        .select("id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_reagendada, hora_reagendada, reagenda_count, fecha_ejecutada")
         .in("id_osi", osiIds)
         .order("nro_sesion", { ascending: true });
       if (sesionRows) {
         for (const row of sesionRows as any[]) {
           const list = osiSesionByOsi.get(row.id_osi) || [];
-          list.push({ nro_sesion: row.nro_sesion, fecha: row.fecha, hora_inicio: row.hora_inicio, hora_fin: row.hora_fin });
+          list.push({
+            nro_sesion: row.nro_sesion,
+            fecha: row.fecha,
+            hora_inicio: row.hora_inicio,
+            hora_fin: row.hora_fin,
+            fecha_reagendada: row.fecha_reagendada ?? null,
+            hora_reagendada: row.hora_reagendada ?? null,
+            reagenda_count: row.reagenda_count ?? 0,
+            fecha_ejecutada: row.fecha_ejecutada ?? null,
+          });
           osiSesionByOsi.set(row.id_osi, list);
         }
       }

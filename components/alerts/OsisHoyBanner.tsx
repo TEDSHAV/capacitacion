@@ -501,11 +501,21 @@ export function OsisHoyBanner() {
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-2xs">
                           <Calendar className="w-3.5 h-3.5 text-emerald-600" />
                           <span>
-                            {hasMultiDayRange
+                            {hasMultiDayRange && !item.isRescheduledForToday
                               ? `Período: ${rangeStart} al ${rangeEnd} (Hoy: ${sessionDateHuman})`
                               : `Pautado: Hoy, ${sessionDateHuman}`}
                           </span>
                         </span>
+
+                        {item.isRescheduledForToday && item.originalFecha && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-violet-50 text-violet-800 border border-violet-200"
+                            title={`Fecha planificada original en la OSI: ${formatDateHuman(item.originalFecha)}`}
+                          >
+                            <CalendarClock className="w-3 h-3 text-violet-600" />
+                            <span>Reagendada (orig. {formatDateHuman(item.originalFecha)})</span>
+                          </span>
+                        )}
 
                         {/* Time badge */}
                         {formattedTime && (

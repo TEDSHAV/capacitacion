@@ -120,11 +120,13 @@ export default async function FacilitadorOSIPage({ params, searchParams }: OSIPa
     const fromInfo = sessionInfo.sessions.find((s) => s.nro_sesion === n);
     return {
       nro_sesion: n,
-      fecha:
-        fromInfo?.fecha ??
-        (Array.isArray(osi.sesiones_programadas) && osi.sesiones_programadas[i]?.fecha
-          ? osi.sesiones_programadas[i].fecha
-          : null),
+      fecha: fromInfo?.is_rescheduled
+        ? (fromInfo.fecha ?? null)
+        : (fromInfo?.fecha ??
+          (Array.isArray(osi.sesiones_programadas) && osi.sesiones_programadas[i]?.fecha
+            ? osi.sesiones_programadas[i].fecha
+            : null)),
+      is_rescheduled: Boolean(fromInfo?.is_rescheduled),
       hora_inicio: fromInfo?.hora_inicio ?? null,
       hora_fin: fromInfo?.hora_fin ?? null,
     };
@@ -268,17 +270,20 @@ export default async function FacilitadorOSIPage({ params, searchParams }: OSIPa
           {/* Active Session Date */}
           {(() => {
             const targetSessionInfo = sessionsInfo.find((s) => s.nro_sesion === targetSession);
-            const dateStr =
-              targetSessionInfo?.fecha ||
-              (Array.isArray(osi.sesiones_programadas) && osi.sesiones_programadas[targetSession - 1]?.fecha) ||
-              osi.fecha_inicio_real ||
-              osi.fecha_emision;
-            if (!dateStr) return null;
-            let formattedDate = dateStr;
-            if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+            const isUnconfirmedReschedule =
+              Boolean(targetSessionInfo?.is_rescheduled) && !targetSessionInfo?.fecha;
+            const dateStr = isUnconfirmedReschedule
+              ? null
+              : targetSessionInfo?.fecha ||
+                (Array.isArray(osi.sesiones_programadas) && osi.sesiones_programadas[targetSession - 1]?.fecha) ||
+                osi.fecha_inicio_real ||
+                osi.fecha_emision;
+            if (!dateStr && !isUnconfirmedReschedule) return null;
+            let formattedDate = dateStr || "Por confirmar";
+            if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
               const [y, m, d] = dateStr.split("-");
               formattedDate = `${d}/${m}/${y}`;
-            } else {
+            } else if (dateStr) {
               try {
                 formattedDate = new Date(dateStr).toLocaleDateString("es-VE");
               } catch {}
