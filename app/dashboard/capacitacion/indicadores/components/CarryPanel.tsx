@@ -45,7 +45,7 @@ const POPULATION_DEFS: Record<
     description: "Planificadas para este mes, aún pendientes de ejecución o completadas después",
   },
   arrastradas: {
-    label: "Arrastradas de meses anteriores",
+    label: "Pendientes de meses anteriores",
     icon: Inbox,
     description: "Planificadas antes de este mes, aún pendientes o ejecutadas después",
   },
@@ -237,7 +237,7 @@ export default function CarryPanel({
             )}
             {counts.arrastradas > 0 && (
               <span className="text-red-700 bg-red-50 px-2 py-0.5 rounded-full">
-                {counts.arrastradas} arrastradas
+                {counts.arrastradas} pend. mes anterior
               </span>
             )}
             {counts.rezagadas > 0 && (

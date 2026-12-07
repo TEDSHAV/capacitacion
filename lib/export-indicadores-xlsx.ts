@@ -44,7 +44,7 @@ export function exportIndicadoresToExcel({
       "MES",
       "OSIs RECIBIDAS",
       "OSIs EJECUTADAS",
-      "OSIs ARRASTRADAS",
+      "PENDIENTE DEL MES ANTERIOR",
       "PENDIENTES PRÓX. MESES",
       "PARTICIPANTES ESTIMADOS (SOLPED/OSI)",
       "PARTICIPANTES CERTIFICADOS",
@@ -98,8 +98,8 @@ export function exportIndicadoresToExcel({
   sheet1Data.push([]);
   sheet1Data.push([
     "NOTAS: Recibidas se cuentan por fecha de emisión de la OSI. " +
-      "Ejecutadas incluye todas las OSIs culminadas en el mes (incluye arrastradas). " +
-      "Arrastradas: planificadas en meses anteriores y pendientes al iniciar el mes (el total muestra OSIs únicas). " +
+      "Ejecutadas incluye todas las OSIs culminadas en el mes (incluye pendientes del mes anterior). " +
+      "Pendiente del mes anterior: planificadas en meses anteriores y pendientes al iniciar el mes (el total muestra OSIs únicas). " +
       "Pendientes próx. meses: OSIs abiertas al cierre del mes (el total refleja el cierre del último mes). " +
       "Participantes estimados, certificados y carnets corresponden a las OSIs ejecutadas en el mes.",
   ]);

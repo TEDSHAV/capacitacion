@@ -48,7 +48,7 @@ const ROWS: RowDef[] = [
   },
   {
     key: "arrastradas",
-    label: "OSIs arrastradas del mes anterior",
+    label: "OSIs pendientes del mes anterior",
     get: (m) => m.osisArrastradas,
     note: "3",
   },
@@ -310,10 +310,10 @@ export default function GestionMensualTable({
           <sup>1</sup> OSIs recibidas de Negocios según su fecha de emisión dentro del mes.
         </p>
         <p>
-          <sup>2</sup> Todas las OSIs cuya ejecución culminó durante el mes (incluye OSIs arrastradas de meses anteriores).
+          <sup>2</sup> Todas las OSIs cuya ejecución culminó durante el mes (incluye OSIs pendientes de meses anteriores).
         </p>
         <p>
-          <sup>3</sup> OSIs planificadas en meses anteriores que seguían pendientes al iniciar el mes. El total anual muestra OSIs únicas arrastradas en el año.
+          <sup>3</sup> OSIs planificadas en meses anteriores que seguían pendientes al iniciar el mes. El total anual muestra OSIs únicas pendientes del mes anterior en el año.
         </p>
         <p>
           <sup>4</sup> OSIs abiertas al cierre del mes (planificadas para meses posteriores o pendientes por reprogramar). El total anual refleja el cierre del último mes.

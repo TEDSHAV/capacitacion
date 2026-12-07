@@ -51,7 +51,7 @@ const TAB_DEFS: {
     label: "Gestión Mensual",
     icon: BarChart3,
     subtitle:
-      "Flujo mensual de OSIs: recibidas, ejecutadas, arrastradas y pendientes para próximos meses.",
+      "Flujo mensual de OSIs: recibidas, ejecutadas, pendientes del mes anterior y para próximos meses.",
   },
   {
     id: "72h",
@@ -524,7 +524,7 @@ export default function IndicadoresClient({ user: _user, filterOptions, shellUrl
                     </h2>
                     <p className="text-xs text-gray-500 mt-0.5">
                       Recibidas por fecha de emisión de la OSI · ejecutadas por fecha de
-                      culminación · arrastradas y pendientes para próximos meses.
+                      culminación · pendientes del mes anterior y para próximos meses.
                     </p>
                     <p className="text-[11px] text-gray-400 mt-1">
                       Los datos confiables comienzan en Ago {INDICADORES_START_YEAR};
