@@ -48,7 +48,7 @@ export function getWizardSteps(_hasMaterial?: boolean): WizardStep[] {
     number: num++,
     title: "Lista de Calificación",
     shortTitle: "Calificación",
-    desc: "Foto de notas físicas",
+    desc: "Opcional — notas físicas",
     icon: Award,
   });
 

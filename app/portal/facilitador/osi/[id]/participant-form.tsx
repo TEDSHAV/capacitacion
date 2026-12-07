@@ -744,45 +744,30 @@ export const ParticipantForm = ({
   // Check for scores out of 0-20 scale
   const hasInvalidScoreRange = validParticipants.some(checkHasInvalidScore);
 
-  const hasDigitalGrades = Boolean(
-    hasDigitalEvaluation &&
-      ((digitalSubmissionsCount ?? 0) > 0 ||
-        validParticipants.some((p) => p.score !== "" && p.score !== null && p.score !== undefined))
-  );
-
-  // Check which sessions are missing required attachments
+  // Check which sessions are missing required attachments (hoja_calificacion is optional)
   const sessionsMissingAttachments = useMemo(() => {
     return selectableSessionsList.filter((n) => {
       const stats = getSessionStats(n);
       const hasAsist = stats.asist > 0;
-      const hasCalif = isParticipationOnly || hasDigitalGrades ? true : stats.calif > 0;
       const hasFotos = stats.fotos > 0;
-      return !hasAsist || !hasCalif || !hasFotos;
+      return !hasAsist || !hasFotos;
     });
-  }, [selectableSessionsList, getSessionStats, isParticipationOnly, hasDigitalGrades]);
+  }, [selectableSessionsList, getSessionStats]);
 
   const hasCompletedAllSessions = sessionsMissingAttachments.length === 0;
 
   // Active session prerequisites helpers for finalizing
   const currentSessionStats = getSessionStats(selectedSession);
   const hasCurrentSessionAttendance = currentSessionStats.asist > 0;
-  const hasCurrentSessionGradeSheet =
-    isParticipationOnly || hasDigitalGrades || currentSessionStats.calif > 0;
+  const hasCurrentSessionGradeSheet = currentSessionStats.calif > 0;
   const hasCurrentSessionPhotos = currentSessionStats.fotos > 0;
   const isCurrentSessionAttachmentsComplete =
-    hasCurrentSessionAttendance && hasCurrentSessionGradeSheet && hasCurrentSessionPhotos;
+    hasCurrentSessionAttendance && hasCurrentSessionPhotos;
 
   // All-sessions helpers (kept for global executive overview)
   const hasCompletedAttendance =
     selectableSessionsList.length > 0 &&
     selectableSessionsList.every((n) => getSessionStats(n).asist > 0);
-  const hasCompletedGradeSheet =
-    isParticipationOnly ||
-    hasDigitalGrades ||
-    (selectableSessionsList.length > 0 &&
-      selectableSessionsList.every((n) => getSessionStats(n).calif > 0));
-    (selectableSessionsList.length > 0 &&
-      selectableSessionsList.every((n) => getSessionStats(n).calif > 0));
   const hasCompletedPhotos =
     selectableSessionsList.length > 0 &&
     selectableSessionsList.every((n) => getSessionStats(n).fotos > 0);
@@ -889,17 +874,17 @@ export const ParticipantForm = ({
       {
         element: getStepHeaderTarget("calificacion"),
         popover: {
-          title: "Paso 2: Hoja de Calificación Física",
+          title: "Paso 2: Hoja de Calificación Física (Opcional)",
           description:
-            "Adjunta la foto o escaneo de la hoja de calificaciones física con las notas y firmas del facilitador y participantes.",
+            "Si dispones de la hoja de calificaciones física con las notas y firmas del facilitador y participantes, puedes adjuntarla aquí. Este paso es opcional.",
         },
       },
       {
         element: getStepTarget("calificacion", "#tour-calificacion-upload"),
         popover: {
-          title: "Cargar Hoja de Calificación",
+          title: "Cargar Hoja de Calificación (Opcional)",
           description:
-            "Sube un archivo PDF o imagen nítida de la planilla de notas física.",
+            "Sube un archivo PDF o imagen nítida de la planilla de notas física si cuentas con ella, o continúa directamente al siguiente paso.",
         },
       },
       {
@@ -1117,18 +1102,11 @@ export const ParticipantForm = ({
     if (status === "final") {
       const stats = getSessionStats(selectedSession);
       const hasSessionAsist = stats.asist > 0;
-      const hasSessionCalif = isParticipationOnly || stats.calif > 0;
       const hasSessionFotos = stats.fotos > 0;
 
       if (!hasSessionAsist) {
         setError(`Debes cargar la foto o archivo de la lista de asistencia física firmada para la Sesión ${selectedSession}.`);
         goToStep("asistencia");
-        return;
-      }
-
-      if (!hasSessionCalif) {
-        setError(`Debes cargar la foto o archivo de la hoja de calificación física firmada para la Sesión ${selectedSession}.`);
-        goToStep("calificacion");
         return;
       }
 
@@ -1570,14 +1548,14 @@ export const ParticipantForm = ({
                     className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
                       hasDigitalEvaluation
                         ? "text-teal-700 bg-teal-50 border-teal-200"
-                        : "text-red-600 bg-red-50 border-red-100"
+                        : "text-sky-700 bg-sky-50 border-sky-200"
                     }`}
                   >
-                    {hasDigitalEvaluation ? "Opcional (Digital Activo)" : "Requerido"}
+                    {hasDigitalEvaluation ? "Opcional (Digital Activo)" : "Opcional"}
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-600">
-                  Sube foto legible o escaneo en PDF de la hoja de notas física y firmas de evaluación.
+                  Si cuentas con ella, sube foto legible o escaneo en PDF de la hoja de notas física y firmas de evaluación. Si no dispones de este soporte, puedes continuar al siguiente paso.
                 </p>
               </div>
             </div>
@@ -1619,8 +1597,8 @@ export const ParticipantForm = ({
                 onSessionChange={handleSelectSession}
                 title="Hoja de Calificación Física"
                 description="Formatos JPG, PNG o PDF con las notas y firmas físicas."
-                badge={hasDigitalEvaluation ? "Opcional" : "Requerido"}
-                badgeColor={hasDigitalEvaluation ? "green" : "red"}
+                badge={hasDigitalEvaluation ? "Opcional (Digital)" : "Opcional"}
+                badgeColor={hasDigitalEvaluation ? "green" : "blue"}
                 onAttachmentCountChange={refreshAttachmentCounts}
                 onStatusChange={setUploadStatus}
                 tourId="tour-calificacion-button"
@@ -1660,9 +1638,8 @@ export const ParticipantForm = ({
                     <CheckCircle2 className="w-4 h-4" /> {gradeSheetCount} hoja(s) de calificación física(s) cargada(s).
                   </span>
                 ) : (
-                  <span className="text-amber-700 font-medium inline-flex items-center gap-1.5">
-                    <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
-                    Debes adjuntar la hoja de calificación física firmada.
+                  <span className="text-slate-500 font-medium inline-flex items-center gap-1.5">
+                    Paso opcional — si no tienes hoja de calificación física, puedes continuar.
                   </span>
                 )}
               </div>
@@ -2352,15 +2329,15 @@ export const ParticipantForm = ({
                 </div>
 
                 <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Hoja Calificación</span>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Hoja Calificación (Opcional)</span>
                   <p className="text-sm font-bold mt-0.5 flex items-center gap-1.5">
                     {gradeSheetCount > 0 ? (
                       <span className="text-emerald-700 inline-flex items-center gap-1">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" /> {gradeSheetCount} archivo(s)
                       </span>
                     ) : (
-                      <span className="text-amber-700 inline-flex items-center gap-1">
-                        <AlertTriangle className="w-4 h-4 text-amber-600" /> Sin hoja
+                      <span className="text-slate-500 font-medium inline-flex items-center gap-1">
+                        Sin adjunto
                       </span>
                     )}
                   </p>
@@ -2377,7 +2354,7 @@ export const ParticipantForm = ({
                 <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
                   <span className="text-[10px] font-bold uppercase text-slate-400 block">Soportes de Servicio</span>
                   <p className="text-sm font-bold mt-0.5 flex items-center gap-1.5">
-                    {hasCompletedAttendance && hasCompletedGradeSheet && hasCompletedPhotos && hasCompletedParticipants ? (
+                    {hasCompletedAttendance && hasCompletedPhotos && hasCompletedParticipants ? (
                       <span className="text-emerald-700 inline-flex items-center gap-1">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Completos
                       </span>
@@ -2416,7 +2393,7 @@ export const ParticipantForm = ({
                       <div
                         key={n}
                         className={`p-3.5 rounded-xl border transition-all ${
-                          stats.asist > 0 && stats.calif > 0 && stats.fotos > 0
+                          stats.asist > 0 && stats.fotos > 0
                             ? "bg-emerald-50/40 border-emerald-200"
                             : "bg-slate-50/70 border-slate-200"
                         }`}
@@ -2454,14 +2431,14 @@ export const ParticipantForm = ({
                           </div>
 
                           <div className="flex items-center justify-between">
-                            <span className="text-slate-500">Calificación:</span>
+                            <span className="text-slate-500">Calificación (Opcional):</span>
                             {stats.calif > 0 ? (
                               <span className="text-emerald-700 font-bold inline-flex items-center gap-1">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> {stats.calif} doc(s)
                               </span>
                             ) : (
-                              <span className="text-amber-700 font-semibold inline-flex items-center gap-1">
-                                <AlertCircle className="w-3.5 h-3.5 text-amber-500" /> Pendiente
+                              <span className="text-slate-400 font-medium inline-flex items-center gap-1">
+                                Opcional
                               </span>
                             )}
                           </div>
@@ -2552,14 +2529,13 @@ export const ParticipantForm = ({
                   <span>Soportes pendientes en la Sesión {selectedSession}</span>
                 </div>
                 <p className="text-xs text-amber-800 leading-relaxed">
-                  Para finalizar y remitir la <strong>Sesión {selectedSession}</strong> debes cargar sus soportes obligatorios (asistencia, calificaciones y fotos). Mientras tanto, puedes resguardar tu avance utilizando <strong>&quot;Guardar borrador&quot;</strong>.
+                  Para finalizar y remitir la <strong>Sesión {selectedSession}</strong> debes cargar sus soportes obligatorios (asistencia y fotos). Mientras tanto, puedes resguardar tu avance utilizando <strong>&quot;Guardar borrador&quot;</strong>.
                 </p>
                 <div className="pt-1 flex flex-wrap gap-2 text-xs">
                   {(() => {
                     const stats = currentSessionStats;
                     const missing: string[] = [];
                     if (stats.asist === 0) missing.push("Asistencia");
-                    if (!isParticipationOnly && stats.calif === 0) missing.push("Calificación");
                     if (stats.fotos === 0) missing.push("Fotos");
                     return (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-300 font-semibold text-amber-900">
@@ -2590,10 +2566,6 @@ export const ParticipantForm = ({
                 {!hasCurrentSessionAttendance ? (
                   <p className="text-xs text-amber-600 font-medium">
                     ⚠️ Falta cargar la lista de asistencia física{sessionCount > 1 ? ` de la Sesión ${selectedSession}` : ""}.
-                  </p>
-                ) : !hasCurrentSessionGradeSheet ? (
-                  <p className="text-xs text-amber-600 font-medium">
-                    ⚠️ Falta cargar la hoja de calificación física firmada{sessionCount > 1 ? ` de la Sesión ${selectedSession}` : ""}.
                   </p>
                 ) : !hasCompletedParticipants ? (
                   <p className="text-xs text-amber-600 font-medium">

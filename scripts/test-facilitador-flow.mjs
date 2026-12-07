@@ -392,25 +392,24 @@ describe("4. Multi-Session Independent Completion & Clipboard Isolation", () => 
     assert.deepEqual(getClipboard(fac1Id), listFac1);
   });
 
-  it("should validate active session attachments independently without blocking on other pending sessions", () => {
+  it("should validate active session attachments independently without blocking on other pending sessions, and treat hoja_calificacion as optional", () => {
     const attachments = [
-      // Session 1 attachments complete
+      // Session 1 has mandatory attachments (asistencia + fotos), without hoja_calificacion
       { nro_sesion: 1, category: "lista_asistencia" },
-      { nro_sesion: 1, category: "hoja_calificacion" },
       { nro_sesion: 1, category: "material_fotografico" },
-      // Session 2 has no attachments
+      // Session 2 has only hoja_calificacion (still incomplete because asistencia and fotos are mandatory)
+      { nro_sesion: 2, category: "hoja_calificacion" },
     ];
 
-    const isSessionComplete = (sesNum, isParticipationOnly = false) => {
+    const isSessionComplete = (sesNum) => {
       const forSes = attachments.filter((a) => a.nro_sesion === sesNum);
       const hasAsist = forSes.some((a) => a.category === "lista_asistencia");
-      const hasCalif = isParticipationOnly ? true : forSes.some((a) => a.category === "hoja_calificacion");
       const hasFotos = forSes.some((a) => a.category === "material_fotografico");
-      return hasAsist && hasCalif && hasFotos;
+      return hasAsist && hasFotos;
     };
 
-    assert.equal(isSessionComplete(1), true, "Session 1 should be complete and ready to finalize");
-    assert.equal(isSessionComplete(2), false, "Session 2 should be incomplete");
+    assert.equal(isSessionComplete(1), true, "Session 1 should be complete even without hoja_calificacion");
+    assert.equal(isSessionComplete(2), false, "Session 2 should be incomplete without asistencia and fotos");
   });
 
   it("should attribute legacy attachments with nro_sesion == null to Session 1 so facilitators who already uploaded are not blocked", () => {

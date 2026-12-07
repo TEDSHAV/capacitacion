@@ -1125,20 +1125,7 @@ export async function saveParticipants(
       ...specificSessions
     );
 
-    // Check if course requires passing grade (if passingGrade === 0, qualification sheet is optional)
-    let isParticipationOnly = false;
-    if (osiRow?.id_servicio) {
-      const { data: curso } = await supabase
-        .from("catalogo_servicios")
-        .select("nota_aprobatoria")
-        .eq("id", osiRow.id_servicio)
-        .maybeSingle();
-      if (curso && curso.nota_aprobatoria === 0) {
-        isParticipationOnly = true;
-      }
-    }
-
-    // 3. Mandatory attachments for THIS session (nroSesion): asistencia, calificacion, photos
+    // 3. Mandatory attachments for THIS session (nroSesion): asistencia, photos (hoja_calificacion is optional)
     const { data: attachments, error: attError } = await supabase
       .from("ejecucion_osi_asistencia")
       .select("category, nro_sesion")
@@ -1156,14 +1143,10 @@ export async function saveParticipants(
         ? attList.filter((a) => a.nro_sesion === nroSesion || (nroSesion === 1 && a.nro_sesion == null))
         : attList.filter((a) => a.nro_sesion === nroSesion || a.nro_sesion == null);
     const hasAsist = forSes.some((a) => a.category === "lista_asistencia");
-    const hasCalif = isParticipationOnly || forSes.some((a) => a.category === "hoja_calificacion");
     const hasFotos = forSes.some((a) => a.category === "material_fotografico");
 
     if (!hasAsist) {
       return { error: `Falta adjuntar la lista de asistencia física firmada para la Sesión ${nroSesion}.` };
-    }
-    if (!hasCalif) {
-      return { error: `Falta adjuntar la hoja de calificación física firmada para la Sesión ${nroSesion}.` };
     }
     if (!hasFotos) {
       return { error: `Falta adjuntar al menos una foto de soporte para la Sesión ${nroSesion}.` };

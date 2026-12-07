@@ -174,13 +174,11 @@ export default async function FacilitadorOSIPage({ params, searchParams }: OSIPa
         ? (attachments || []).filter((a) => a.nro_sesion === ses)
         : (attachments || []).filter((a) => a.nro_sesion === ses || a.nro_sesion == null);
     const hasAsist = forSes.some((a) => a.category === "lista_asistencia");
-    const hasDigitalEval = Boolean(osiEvaluacion && (submissionsCount ?? 0) > 0);
-    const hasCalif = (notaAprobatoria === 0) || hasDigitalEval || forSes.some((a) => a.category === "hoja_calificacion");
     const hasFotos = forSes.some((a) => a.category === "material_fotografico");
     const hasFinalPart = (participants.data || []).some(
       (p: any) => (p.nro_sesion ?? 1) === ses && p.status === "final"
     );
-    return hasAsist && hasCalif && hasFotos && hasFinalPart;
+    return hasAsist && hasFotos && hasFinalPart;
   });
 
   const pendingSessionNums = relevantSessionNums.filter((ses) => !finalizedSessionNums.includes(ses));
