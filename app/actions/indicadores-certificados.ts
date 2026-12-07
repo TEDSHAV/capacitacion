@@ -15,6 +15,7 @@ import {
 } from "@/types";
 import { getFeriadosSet } from "@/app/actions/feriados";
 import { businessDaysInclusive, parseDate } from "@/lib/business-days";
+import { resolveEffectiveSession } from "@/lib/osi-utils";
 
 // Issuance deadline expressed in business days, inclusive of the execution
 // day. Communicated to users as "72 horas": certificates must be issued
@@ -118,6 +119,8 @@ type SesionRow = {
   id_osi: number;
   nro_sesion: number;
   fecha: string;
+  fecha_reagendada: string | null;
+  reagenda_count: number | null;
   fecha_ejecutada: string | null;
 };
 
@@ -267,7 +270,7 @@ export async function getIndicadoresCertificados72h(
         (chunk, from, to) =>
           supabase
             .from("osi_sesion")
-            .select("id_osi, nro_sesion, fecha, fecha_ejecutada")
+            .select("id_osi, nro_sesion, fecha, fecha_reagendada, reagenda_count, fecha_ejecutada")
             .in("id_osi", chunk)
             .order("id", { ascending: true })
             .range(from, to),
@@ -341,9 +344,10 @@ export async function getIndicadoresCertificados72h(
         allSessionsExecuted: false,
       };
       agg.totalSesiones += 1;
-      if (s.fecha) {
-        if (!agg.maxFechaPlanificada || s.fecha > agg.maxFechaPlanificada) {
-          agg.maxFechaPlanificada = s.fecha;
+      const effectivePlannedFecha = resolveEffectiveSession({ osiSesion: s }).fecha;
+      if (effectivePlannedFecha) {
+        if (!agg.maxFechaPlanificada || effectivePlannedFecha > agg.maxFechaPlanificada) {
+          agg.maxFechaPlanificada = effectivePlannedFecha;
         }
       }
       if (s.fecha_ejecutada) {
@@ -356,7 +360,7 @@ export async function getIndicadoresCertificados72h(
         agg.totalSesiones > 0 && agg.ejecutadasSesiones === agg.totalSesiones;
       sesionAggByOsi.set(s.id_osi, agg);
 
-      const sessionDate = s.fecha_ejecutada ?? s.fecha;
+      const sessionDate = s.fecha_ejecutada ?? effectivePlannedFecha;
       if (!sessionDate) continue;
       const cur = maxSesionFechaByOsi.get(s.id_osi) ?? null;
       if (!cur || sessionDate > cur) {

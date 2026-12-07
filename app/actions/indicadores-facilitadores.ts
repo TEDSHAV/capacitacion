@@ -9,6 +9,7 @@ import type {
 } from "@/types";
 import { parseDate } from "@/lib/business-days";
 import { isMesTracked, INDICADORES_START_YEAR } from "@/lib/indicadores-cutoff";
+import { resolveEffectiveSession } from "@/lib/osi-utils";
 
 // Same paging constants as indicadores-gestion.ts — Supabase caps un-ranged
 // selects at 1000 rows, and large `.in()` lists are chunked to stay under URL
@@ -89,6 +90,9 @@ type SesionRow = {
   id_osi: number;
   nro_sesion: number | null;
   fecha: string | null;
+  fecha_reagendada: string | null;
+  reagenda_count: number | null;
+  fecha_ejecutada: string | null;
 };
 
 type FacilitadorRow = {
@@ -196,7 +200,7 @@ export async function getIndicadoresFacilitadores(
       (chunk, from, to) =>
         supabase
           .from("osi_sesion")
-          .select("id, id_osi, nro_sesion, fecha")
+          .select("id, id_osi, nro_sesion, fecha, fecha_reagendada, reagenda_count, fecha_ejecutada")
           .in("id_osi", chunk)
           .order("id", { ascending: true })
           .range(from, to),
@@ -360,16 +364,18 @@ export async function getIndicadoresFacilitadores(
             ? rate * horas
             : (item.honorarios_total ?? 0);
 
-        // Attribution date: session fecha when id_sesion matches this OSI,
-        // else the OSI's fecha_inicio_real.
+        // Attribution date: executed/effective session fecha when id_sesion matches
+        // this OSI, else the OSI's fecha_inicio_real.
         let fecha: string | null = null;
+        let matchedSession = false;
         if (req.id_sesion != null) {
           const ses = sesionById.get(req.id_sesion);
           if (ses && ses.id_osi === idOsi) {
-            fecha = ses.fecha;
+            matchedSession = true;
+            fecha = ses.fecha_ejecutada ?? resolveEffectiveSession({ osiSesion: ses }).fecha;
           }
         }
-        if (!fecha) fecha = osiById.get(idOsi)?.fecha_inicio_real ?? null;
+        if (!matchedSession && !fecha) fecha = osiById.get(idOsi)?.fecha_inicio_real ?? null;
         if (!fecha) continue;
 
         const sessionYear = yearOf(fecha);
@@ -403,11 +409,15 @@ export async function getIndicadoresFacilitadores(
       if ((!osiHoras || osiHoras <= 0) && (!osiCosto || osiCosto <= 0)) continue;
 
       const osiSesiones = sesionesByOsi.get(idOsi);
-      // Enumerate sessions: real osi_sesion rows, or a synthetic single
-      // session using fecha_inicio_real when none exist.
+      // Enumerate sessions: real osi_sesion rows (using effective rescheduled
+      // dates), or a synthetic single session using fecha_inicio_real when none exist.
+      const hasRealSessions = Boolean(osiSesiones && osiSesiones.length > 0);
       const sessions: { nroSesion: number | null; fecha: string | null }[] =
-        osiSesiones && osiSesiones.length > 0
-          ? osiSesiones.map((s) => ({ nroSesion: s.nro_sesion, fecha: s.fecha }))
+        hasRealSessions
+          ? osiSesiones!.map((s) => ({
+              nroSesion: s.nro_sesion,
+              fecha: s.fecha_ejecutada ?? resolveEffectiveSession({ osiSesion: s }).fecha,
+            }))
           : [{ nroSesion: null, fecha: osi.fecha_inicio_real }];
 
       const sessionCount = sessions.length;
@@ -418,7 +428,7 @@ export async function getIndicadoresFacilitadores(
       if (!bySesion) continue; // no facilitadores assigned to this OSI
 
       for (const session of sessions) {
-        const fecha = session.fecha ?? osi.fecha_inicio_real;
+        const fecha = hasRealSessions ? session.fecha : (session.fecha ?? osi.fecha_inicio_real);
         if (!fecha) continue;
 
         const sessionYear = yearOf(fecha);
