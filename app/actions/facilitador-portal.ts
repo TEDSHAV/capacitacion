@@ -1436,29 +1436,10 @@ export async function markSessionCompletedDev(
   const supabase = await createAdminClient();
 
   if (process.env.NODE_ENV !== "development") {
-    // In production, verify that certificates have already been generated for this OSI
-    const { data: osiRow } = await supabase
-      .from("v_osi_lista")
-      .select("nro_osi")
-      .eq("id_osi", osiId)
-      .maybeSingle();
-
-    const nroInt = parseInt(String(osiRow?.nro_osi || "").replace(/[^\d]/g, ""), 10);
-    const { data: certs } = nroInt
-      ? await supabase
-          .from("certificados")
-          .select("id")
-          .eq("nro_osi", nroInt)
-          .is("motivo_anulacion", null)
-          .limit(1)
-      : { data: [] };
-
-    if (!certs || certs.length === 0) {
-      return {
-        success: false,
-        error: "Esta acción solo está permitida para servicios que ya tienen certificados emitidos o en entorno de desarrollo.",
-      };
-    }
+    return {
+      success: false,
+      error: "Esta acción solo está permitida en entorno de desarrollo.",
+    };
   }
 
   const { data: assignments, error: queryErr } = await supabase

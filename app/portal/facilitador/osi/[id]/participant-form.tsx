@@ -2592,37 +2592,21 @@ export const ParticipantForm = ({
                       <span>Guardar borrador</span>
                     </Button>
 
-                    {(process.env.NODE_ENV === "development" || hasCertificates) && (
+                    {process.env.NODE_ENV === "development" && (
                       <Button
                         type="button"
                         variant="outline"
                         onClick={handleDevComplete}
                         disabled={saving || devCompleting}
-                        className={`h-12 px-4 font-bold cursor-pointer ${
-                          hasCertificates
-                            ? "text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-300"
-                            : "text-purple-700 bg-purple-50 hover:bg-purple-100 border-purple-300"
-                        }`}
-                        title={
-                          hasCertificates
-                            ? "Marcar sesión como completada porque los certificados ya fueron emitidos por Capacitación"
-                            : "Marcar sesión como completada inmediatamente (solo en entorno de desarrollo)"
-                        }
+                        className="h-12 px-4 font-bold cursor-pointer text-purple-700 bg-purple-50 hover:bg-purple-100 border-purple-300"
+                        title="Marcar sesión como completada inmediatamente (solo en entorno de desarrollo)"
                       >
                         {devCompleting ? (
                           <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-                        ) : hasCertificates ? (
-                          <CheckCheck className="w-4 h-4 mr-1.5 text-emerald-600" />
                         ) : (
                           <Zap className="w-4 h-4 mr-1.5 text-purple-600" />
                         )}
-                        <span>
-                          {devCompleting
-                            ? "Completando..."
-                            : hasCertificates
-                            ? "Completar (Certificado)"
-                            : "Completar (Dev)"}
-                        </span>
+                        <span>{devCompleting ? "Completando..." : "Completar (Dev)"}</span>
                       </Button>
                     )}
 
@@ -2683,23 +2667,23 @@ export const ParticipantForm = ({
             )}
           </div>
 
-          {/* Right Actions: Draft Save & Next Step */}
-          <div className="flex items-center gap-2">
-            {!isFinal && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handleSave("draft")}
-                disabled={saving}
-                className="h-11 px-3 sm:px-4 text-slate-700 border-slate-300 font-bold text-xs sm:text-sm cursor-pointer shadow-2xs"
-              >
-                {saving ? <Loader2 className="w-4 h-4 sm:mr-1.5 animate-spin" /> : <Save className="w-4 h-4 sm:mr-1.5" />}
-                <span className="hidden sm:inline">Guardar</span>
-              </Button>
-            )}
+          {/* Right Actions: Draft Save & Next Step (hidden on final envio step where main card actions are visible) */}
+          {nextStep ? (
+            <div className="flex items-center gap-2">
+              {!isFinal && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleSave("draft")}
+                  disabled={saving}
+                  className="h-11 px-3 sm:px-4 text-slate-700 border-slate-300 font-bold text-xs sm:text-sm cursor-pointer shadow-2xs"
+                >
+                  {saving ? <Loader2 className="w-4 h-4 sm:mr-1.5 animate-spin" /> : <Save className="w-4 h-4 sm:mr-1.5" />}
+                  <span className="hidden sm:inline">Guardar</span>
+                </Button>
+              )}
 
-            {nextStep ? (
               <Button
                 type="button"
                 onClick={() => goToStep(nextStep)}
@@ -2708,30 +2692,10 @@ export const ParticipantForm = ({
                 <span>Siguiente</span>
                 <ArrowRight className="w-4 h-4 ml-1.5" />
               </Button>
-            ) : isFinal ? (
-              <Button
-                type="button"
-                disabled
-                className="h-11 px-4 sm:px-6 font-bold rounded-xl text-xs sm:text-sm shadow-xs bg-emerald-100 text-emerald-800 border border-emerald-200 cursor-not-allowed"
-              >
-                <span>{sessionCount > 1 ? `Sesión ${selectedSession} Finalizada` : "Finalizado"}</span>
-                <CheckCheck className="w-4 h-4 ml-1.5" />
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                onClick={() => handleSave("final")}
-                disabled={saving || !canFinalize}
-                className={`h-11 px-4 sm:px-6 font-bold rounded-xl text-xs sm:text-sm shadow-xs cursor-pointer ${canFinalize
-                  ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                  : "bg-slate-200 text-slate-400 cursor-not-allowed"
-                  }`}
-              >
-                <span>{sessionCount > 1 ? `Finalizar Sesión ${selectedSession}` : "Finalizar"}</span>
-                <CheckCheck className="w-4 h-4 ml-1.5" />
-              </Button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="w-16 sm:w-28" />
+          )}
         </div>
       </div>
 

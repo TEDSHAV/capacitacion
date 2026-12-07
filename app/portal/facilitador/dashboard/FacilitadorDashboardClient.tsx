@@ -588,22 +588,7 @@ export default function FacilitadorDashboardClient({
                                   <Clock className="w-3.5 h-3.5 text-amber-600" />
                                   {isMultiSession ? `Sesión ${targetSession} Pendiente` : "Pendiente de Carga"}
                                 </span>
-                                {hasCertificates ? (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      handleDevComplete(osi.id_osi, targetSession);
-                                    }}
-                                    disabled={devCompleting === `${osi.id_osi}_${targetSession}`}
-                                    className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 px-2 py-0.5 rounded cursor-pointer transition-colors shadow-2xs"
-                                    title="Marcar como completada porque los certificados ya fueron emitidos por Capacitación"
-                                  >
-                                    <CheckCheck className="w-3 h-3 text-emerald-700" />
-                                    <span>Completar (Certificado)</span>
-                                  </button>
-                                ) : process.env.NODE_ENV === "development" ? (
+                                {process.env.NODE_ENV === "development" ? (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -645,35 +630,8 @@ export default function FacilitadorDashboardClient({
                                 <Clock className="w-4 h-4 text-amber-600" />
                                 <span>{isMultiSession ? `Sesión ${targetSession} Pendiente` : "Pendiente de Carga"}</span>
                               </div>
-                              {hasCertificates ? (
+                              {process.env.NODE_ENV === "development" ? (
                                 <div className="flex flex-col items-end gap-1">
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-2 py-0.5 rounded-md shadow-2xs">
-                                    🎓 Certificados emitidos
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      handleDevComplete(osi.id_osi, targetSession);
-                                    }}
-                                    disabled={devCompleting === `${osi.id_osi}_${targetSession}`}
-                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 px-2.5 py-1 rounded-lg cursor-pointer transition-colors shadow-2xs"
-                                    title="Marcar como completada porque los certificados ya fueron emitidos por Capacitación"
-                                  >
-                                    <CheckCheck className="w-3.5 h-3.5 text-emerald-700" />
-                                    <span>
-                                      {devCompleting === `${osi.id_osi}_${targetSession}`
-                                        ? "Completando..."
-                                        : "Completar (Certificados listos)"}
-                                    </span>
-                                  </button>
-                                </div>
-                              ) : process.env.NODE_ENV === "development" ? (
-                                <div className="flex flex-col items-end gap-1">
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                                    Sin certificados
-                                  </span>
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -683,7 +641,7 @@ export default function FacilitadorDashboardClient({
                                     }}
                                     disabled={devCompleting === `${osi.id_osi}_${targetSession}`}
                                     className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-2 py-0.5 rounded cursor-pointer transition-colors shadow-2xs"
-                                    title="Marcar como completada en servidor de desarrollo (sin certificados)"
+                                    title="Marcar como completada en servidor de desarrollo"
                                   >
                                     <Zap className="w-3 h-3 text-purple-600" />
                                     <span>
