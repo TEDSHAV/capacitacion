@@ -700,7 +700,7 @@ export default function IndicadorCalidadPdfDocument({
               <Text>EJECUTADAS</Text>
             </View>
             <View style={[styles.thSub, { width: "20%" }]}>
-              <Text>PENDIENTE DEL MES ANTERIOR</Text>
+              <Text>PEND. MES ANTERIOR EJEC. ESTE MES</Text>
             </View>
             <View style={[styles.thSub, { width: "20%" }]}>
               <Text>PEND. PRÓX. MES</Text>

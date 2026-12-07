@@ -47,7 +47,7 @@ const ROWS: RowDef[] = [
   },
   {
     key: "arrastradas",
-    label: "OSIs pendientes del mes anterior",
+    label: "OSIs pendientes del mes anterior ejecutadas este mes",
     get: (m) => m.osisArrastradas,
     note: "3",
   },
