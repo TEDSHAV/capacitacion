@@ -316,7 +316,7 @@ export default function GestionMensualTable({
           <sup>3</sup> OSIs planificadas en meses anteriores que seguían pendientes al iniciar el mes. El total anual muestra OSIs únicas pendientes del mes anterior en el año.
         </p>
         <p>
-          <sup>4</sup> OSIs abiertas al cierre del mes (planificadas para meses posteriores o pendientes por reprogramar). El total anual refleja el cierre del último mes.
+          <sup>4</sup> OSIs del mes (recibidas o planificadas en el mes) que siguen abiertas al cierre del mismo. El total anual refleja el cierre del último mes.
         </p>
         <p>
           <sup>5</sup> Participantes estimados (SOLPED/OSI), certificados y carnets PVC corresponden a las OSIs ejecutadas en el mes.

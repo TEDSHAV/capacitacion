@@ -605,12 +605,12 @@ export async function getIndicadoresGestionMensual(
           addOsiToMetric("arrastradas", b.mes, o);
         }
 
-        // Pendientes para próximos meses: already in the pipeline by `b.mes`
-        // (planned <= b.mes or received <= b.mes) and still unexecuted at end of `b.mes`.
-        const inPipelineByMes =
-          (mesPlanificado != null && mesPlanificado <= b.mes) ||
-          (mesRecepcion != null && mesRecepcion <= b.mes);
-        if (inPipelineByMes && (mesEjecucion == null || mesEjecucion > b.mes)) {
+        // Pendientes para próximos meses: OSIs originating in `b.mes`
+        // (planned in `b.mes` or received in `b.mes`) that are still unexecuted at end of `b.mes`.
+        // Excludes older backlog from prior months so this row isn't a cumulative total.
+        const fromThisMonth =
+          mesPlanificado === b.mes || mesRecepcion === b.mes;
+        if (fromThisMonth && (mesEjecucion == null || mesEjecucion > b.mes)) {
           b.osisPendientesProximosMeses += 1;
           addOsiToMetric("pendientesProximosMeses", b.mes, o);
         }
