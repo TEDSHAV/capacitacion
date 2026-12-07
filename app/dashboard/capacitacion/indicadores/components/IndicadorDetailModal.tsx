@@ -11,6 +11,7 @@ import {
   Layers,
   FileText,
   CalendarRange,
+  Info,
 } from "lucide-react";
 import type { IndicadorOsiItem } from "@/types";
 import { OsiPreviewModal } from "@/components/osi/OsiPreviewModal";
@@ -79,7 +80,8 @@ export default function IndicadorDetailModal({
         item.nroOsi.toLowerCase().includes(q) ||
         item.empresa.toLowerCase().includes(q) ||
         item.servicio.toLowerCase().includes(q) ||
-        item.estatus.toLowerCase().includes(q)
+        item.estatus.toLowerCase().includes(q) ||
+        (item.observacion?.toLowerCase().includes(q) ?? false)
     );
   }, [items, searchTerm]);
 
@@ -322,6 +324,23 @@ export default function IndicadorDetailModal({
                         <div className="text-gray-500 text-[11px] truncate mt-0.5" title={item.servicio}>
                           {item.servicio}
                         </div>
+                        {item.observacion && (
+                          <div
+                            className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium border max-w-full ${
+                              item.observacionTipo === "multi_mes_pauta"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200/70"
+                                : item.observacionTipo === "parcial_sin_fecha"
+                                ? "bg-amber-50 text-amber-800 border-amber-200/70"
+                                : item.observacionTipo === "sesiones_en_meses"
+                                ? "bg-sky-50 text-sky-800 border-sky-200/70"
+                                : "bg-purple-50 text-purple-700 border-purple-200/70"
+                            }`}
+                            title={item.observacion}
+                          >
+                            <Info className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">{item.observacion}</span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-2 py-2.5 whitespace-nowrap text-gray-600 tabular-nums">

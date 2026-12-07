@@ -133,6 +133,7 @@ type OsiRow = {
 
 type SesionRow = {
   id_osi: number;
+  nro_sesion: number | null;
   fecha: string | null;
   fecha_ejecutada: string | null;
   fecha_reagendada: string | null;
@@ -147,7 +148,117 @@ type SesionAgg = {
   ejecutadas: number;
   maxEjecutada: string | null;
   minEjecutada: string | null;
+  sessions: Array<{
+    nro_sesion: number;
+    fecha: string | null;
+    fecha_ejecutada: string | null;
+    fecha_reagendada: string | null;
+  }>;
 };
+
+const SHORT_MONTHS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+function fmtMesLabel(mesKey: string): string {
+  const [y, m] = mesKey.split("-");
+  const idx = parseInt(m, 10) - 1;
+  return `${SHORT_MONTHS[idx] ?? m} ${y.slice(2)}`;
+}
+
+function fmtDayMonth(dateStr: string): string {
+  return `${dateStr.slice(8, 10)}/${dateStr.slice(5, 7)}`;
+}
+
+/**
+ * Derive an automatic clarifying observation for an OSI's execution/carry state
+ * so users reviewing Desglose can distinguish:
+ *  1) Partial execution with missing execution date(s) on remaining session(s)
+ *  2) Legitimate multi-month planned courses executed on schedule (not delayed)
+ *  3) Partial execution split across months (e.g. 1/2 in Nov, 1/2 in Dec)
+ *  4) Rescheduled across month boundary
+ */
+function buildOsiObservacion(agg: SesionAgg | undefined): {
+  observacion: string | null;
+  observacionTipo: IndicadorOsiItem["observacionTipo"];
+} {
+  if (!agg || agg.total <= 0) return { observacion: null, observacionTipo: null };
+
+  const { total, ejecutadas, minFecha, maxFecha, sessions } = agg;
+  const isMultiMonthPlanned =
+    total > 1 &&
+    minFecha != null &&
+    maxFecha != null &&
+    minFecha.slice(0, 7) !== maxFecha.slice(0, 7);
+
+  // 1. Partial execution where some sessions have fecha_ejecutada and others don't
+  if (ejecutadas > 0 && ejecutadas < total) {
+    const missingCount = total - ejecutadas;
+    const executedOnTime = sessions
+      .filter((s) => s.fecha_ejecutada)
+      .every((s) => {
+        const ref = s.fecha_reagendada || s.fecha;
+        return ref ? s.fecha_ejecutada! <= ref : true;
+      });
+    const execDates = sessions
+      .filter((s) => s.fecha_ejecutada)
+      .map((s) => fmtDayMonth(s.fecha_ejecutada!));
+    const datePreview = execDates.length > 0 && execDates.length <= 2 ? ` (${execDates.join(", ")})` : "";
+    const statusLabel = executedOnTime ? "en pauta" : "ejecutada";
+    return {
+      observacion: `${ejecutadas}/${total} ses. ${statusLabel}${datePreview}; ${missingCount} ses. sin fecha de ejecución`,
+      observacionTipo: "parcial_sin_fecha",
+    };
+  }
+
+  // 2. Legitimate multi-month planned course (e.g. Oct → Nov)
+  if (isMultiMonthPlanned) {
+    const span = `${fmtMesLabel(minFecha!.slice(0, 7))} → ${fmtMesLabel(maxFecha!.slice(0, 7))}`;
+    if (ejecutadas === total) {
+      const allOnTime = sessions.every(
+        (s) => s.fecha_ejecutada && s.fecha && s.fecha_ejecutada <= s.fecha && !s.fecha_reagendada,
+      );
+      if (allOnTime) {
+        return {
+          observacion: `Multi-mes planificado (${span}), ejecutado en pauta (sin atraso)`,
+          observacionTipo: "multi_mes_pauta",
+        };
+      }
+    } else if (ejecutadas === 0) {
+      return {
+        observacion: `Multi-mes planificado (${total} ses. ${span})`,
+        observacionTipo: "multi_mes_pauta",
+      };
+    }
+  }
+
+  // 3. All sessions executed, split across different months (e.g. 1/2 in Nov, 1/2 in Dec)
+  if (ejecutadas > 1) {
+    const countsByMes = new Map<string, number>();
+    for (const s of sessions) {
+      if (!s.fecha_ejecutada) continue;
+      const mk = s.fecha_ejecutada.slice(0, 7);
+      countsByMes.set(mk, (countsByMes.get(mk) ?? 0) + 1);
+    }
+    if (countsByMes.size > 1) {
+      const parts = Array.from(countsByMes.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([mk, cnt]) => `${cnt}/${total} ses. en ${fmtMesLabel(mk)}`);
+      return {
+        observacion: `Arrastre parcial: ${parts.join(", ")}`,
+        observacionTipo: "sesiones_en_meses",
+      };
+    }
+  }
+
+  // 4. Rescheduled into a later month
+  if (agg.maxReagendada && minFecha && agg.maxReagendada.slice(0, 7) > minFecha.slice(0, 7)) {
+    return {
+      observacion: `Reagendada de ${fmtMesLabel(minFecha.slice(0, 7))} → ${fmtMesLabel(agg.maxReagendada.slice(0, 7))}`,
+      observacionTipo: "reagendada",
+    };
+  }
+
+  return { observacion: null, observacionTipo: null };
+}
 
 /**
  * Monthly management indicators for the capacitacion pipeline.
@@ -216,8 +327,9 @@ export async function getIndicadoresGestionMensual(
         (chunk, from, to) =>
           supabase
             .from("osi_sesion")
-            .select("id_osi, fecha, fecha_ejecutada, fecha_reagendada")
+            .select("id_osi, nro_sesion, fecha, fecha_ejecutada, fecha_reagendada")
             .in("id_osi", chunk)
+            .order("nro_sesion", { ascending: true })
             .order("id", { ascending: true })
             .range(from, to),
         "osi_sesion",
@@ -242,8 +354,14 @@ export async function getIndicadoresGestionMensual(
     for (const s of sesiones) {
       const agg =
         aggByOsi.get(s.id_osi) ??
-        { minFecha: null, maxFecha: null, maxReagendada: null, lastUnexecutedFecha: null, total: 0, ejecutadas: 0, maxEjecutada: null, minEjecutada: null };
+        { minFecha: null, maxFecha: null, maxReagendada: null, lastUnexecutedFecha: null, total: 0, ejecutadas: 0, maxEjecutada: null, minEjecutada: null, sessions: [] };
       agg.total += 1;
+      agg.sessions.push({
+        nro_sesion: s.nro_sesion ?? agg.total,
+        fecha: s.fecha,
+        fecha_ejecutada: s.fecha_ejecutada,
+        fecha_reagendada: s.fecha_reagendada,
+      });
       if (s.fecha) {
         if (!agg.minFecha || s.fecha < agg.minFecha) agg.minFecha = s.fecha;
         if (!agg.maxFecha || s.fecha > agg.maxFecha) agg.maxFecha = s.fecha;
@@ -376,6 +494,8 @@ export async function getIndicadoresGestionMensual(
       const isCertMetric = metricKey === "certificadosEmitidos";
       const isPvcMetric = metricKey === "pvcEmitidos";
 
+      const { observacion, observacionTipo } = buildOsiObservacion(agg);
+
       const baseItem: IndicadorOsiItem = {
         id: osiId,
         nroOsi: o.nro_osi ?? `OSI-${osiId}`,
@@ -394,6 +514,8 @@ export async function getIndicadoresGestionMensual(
         sesionesEjecutadas: agg?.ejecutadas ?? 0,
         fechaPrimeraSesion: agg?.minFecha ?? null,
         fechaUltimaSesion: agg?.maxFecha ?? null,
+        observacion,
+        observacionTipo,
       };
 
       const registerInList = (listKey: string) => {

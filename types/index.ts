@@ -2242,6 +2242,9 @@ export interface IndicadorOsiItem {
   /** First / last planned session date ("YYYY-MM-DD"); spans >1 month for multi-month courses. */
   fechaPrimeraSesion: string | null;
   fechaUltimaSesion: string | null;
+  /** Automatic clarifying observation (e.g. partial execution across months, planned multi-month course, missing session execution date). */
+  observacion?: string | null;
+  observacionTipo?: "multi_mes_pauta" | "parcial_sin_fecha" | "sesiones_en_meses" | "reagendada" | null;
 }
 
 export interface GestionMensualResponse {
