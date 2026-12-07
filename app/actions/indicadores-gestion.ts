@@ -202,7 +202,7 @@ function buildOsiObservacion(agg: SesionAgg | undefined): {
       .filter((s) => s.fecha_ejecutada)
       .map((s) => fmtDayMonth(s.fecha_ejecutada!));
     const datePreview = execDates.length > 0 && execDates.length <= 2 ? ` (${execDates.join(", ")})` : "";
-    const statusLabel = executedOnTime ? "en pauta" : "ejecutada";
+    const statusLabel = executedOnTime ? "programadas" : "ejecutadas";
     return {
       observacion: `${ejecutadas}/${total} ses. ${statusLabel}${datePreview}; ${missingCount} ses. sin fecha de ejecución`,
       observacionTipo: "parcial_sin_fecha",
@@ -218,13 +218,13 @@ function buildOsiObservacion(agg: SesionAgg | undefined): {
       );
       if (allOnTime) {
         return {
-          observacion: `Multi-mes planificado (${span}), ejecutado en pauta (sin atraso)`,
+          observacion: `Multi-mes programado (${span}), ejecutado según lo programado (sin atraso)`,
           observacionTipo: "multi_mes_pauta",
         };
       }
     } else if (ejecutadas === 0) {
       return {
-        observacion: `Multi-mes planificado (${total} ses. ${span})`,
+        observacion: `Multi-mes programado (${total} ses. ${span})`,
         observacionTipo: "multi_mes_pauta",
       };
     }
@@ -243,7 +243,7 @@ function buildOsiObservacion(agg: SesionAgg | undefined): {
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([mk, cnt]) => `${cnt}/${total} ses. en ${fmtMesLabel(mk)}`);
       return {
-        observacion: `Arrastre parcial: ${parts.join(", ")}`,
+        observacion: `Sesiones del mes anterior: ${parts.join(", ")}`,
         observacionTipo: "sesiones_en_meses",
       };
     }
