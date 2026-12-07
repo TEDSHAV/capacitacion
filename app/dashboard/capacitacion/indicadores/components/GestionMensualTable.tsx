@@ -257,6 +257,11 @@ export default function GestionMensualTable({
         const hasPend = Boolean(pendItems && pendItems.length > 0);
         if (!hasExec && !hasPend) return null;
 
+        const futurasItems =
+          pendItems?.filter((x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes) ?? [];
+        const mismasMesPendItems =
+          pendItems?.filter((x) => !x.fechaPlanificada || x.fechaPlanificada.slice(0, 7) <= m.mes) ?? [];
+
         const [y, mm] = m.mes.split("-");
         const fullLabel = `${MESES_FULL[parseInt(mm, 10) - 1] || m.label.toUpperCase()} ${y}`;
 
@@ -271,7 +276,9 @@ export default function GestionMensualTable({
             )}
             {hasPend && pendItems && (
               <span>
-                {renderNum(m.osisPendientesProximosMeses, pendItems, "OSIs pendientes para próximos meses", "pendientesProximosMeses")} recibidas en el mes están planificadas para meses posteriores.
+                De las {renderNum(m.osisPendientesProximosMeses, pendItems, "OSIs pendientes para próximos meses", "pendientesProximosMeses")} pend. próx. mes:{" "}
+                {renderNum(mismasMesPendItems.length, mismasMesPendItems, "Pendientes · Planificadas en el mes o sin fecha", "pendientesProximosMeses")} quedaron pendientes del mes y{" "}
+                {renderNum(futurasItems.length, futurasItems, "Pendientes · Planificadas para meses posteriores", "pendientesProximosMeses")} están planificadas para meses posteriores.
               </span>
             )}
           </div>
@@ -288,7 +295,7 @@ export default function GestionMensualTable({
           <sup>3</sup> OSIs recibidas en meses anteriores cuya fecha planificada corresponde al mes seleccionado.
         </p>
         <p>
-          <sup>4</sup> OSIs recibidas en el mes que están planificadas para meses posteriores. El total anual refleja el cierre del último mes.
+          <sup>4</sup> OSIs recibidas en el mes que no culminaron su ejecución dentro del mismo (planificadas para meses posteriores o aún pendientes al cierre). El total anual refleja el cierre del último mes.
         </p>
         <p>
           <sup>5</sup> Participantes estimados (SOLPED/OSI), certificados y carnets PVC corresponden a las OSIs ejecutadas en el mes.

@@ -749,8 +749,12 @@ export default function IndicadorCalidadPdfDocument({
             );
           }
           if (pendItems && pendItems.length > 0) {
+            const futuras = pendItems.filter(
+              (x) => x.fechaPlanificada && x.fechaPlanificada.slice(0, 7) > m.mes
+            ).length;
+            const mismasMes = pendItems.length - futuras;
             parts.push(
-              `${m.osisPendientesProximosMeses} recibidas en el mes están planificadas para meses posteriores.`
+              `De las ${m.osisPendientesProximosMeses} pend. próx. mes: ${mismasMes} quedaron pendientes del mes y ${futuras} están planificadas para meses posteriores.`
             );
           }
           if (parts.length === 0) return null;

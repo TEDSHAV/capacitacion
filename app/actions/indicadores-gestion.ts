@@ -605,12 +605,12 @@ export async function getIndicadoresGestionMensual(
           addOsiToMetric("arrastradas", b.mes, o);
         }
 
-        // Pendiente para próximos meses: OSIs received in `b.mes` that are
-        // scheduled for upcoming months (`mesPlanificado > b.mes`).
+        // Pendiente para próximos meses: OSIs received in `b.mes` that had NOT
+        // finished executing by the end of `b.mes` (includes scheduled for future
+        // months as well as planned in `b.mes` / unscheduled still pending at month end).
         if (
           mesRecepcion === b.mes &&
-          mesPlanificado != null &&
-          mesPlanificado > b.mes
+          (mesEjecucion == null || mesEjecucion > b.mes)
         ) {
           b.osisPendientesProximosMeses += 1;
           addOsiToMetric("pendientesProximosMeses", b.mes, o);
