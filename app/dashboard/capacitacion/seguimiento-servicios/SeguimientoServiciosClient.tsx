@@ -182,6 +182,8 @@ export default function SeguimientoServiciosClient({
   } | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(false);
+  const fetchRequestIdRef = useRef(0);
   const [osis, setOsis] = useState<OSIManagement[]>(initialOsis);
   const [totalCount, setTotalCount] = useState(initialTotalCount);
   const [searchInput, setSearchInput] = useState("");
@@ -269,7 +271,7 @@ export default function SeguimientoServiciosClient({
     const t = setTimeout(() => {
       setSearchQuery(searchInput);
       setCurrentPage(1);
-    }, 200);
+    }, 400);
     return () => clearTimeout(t);
   }, [searchInput]);
 
@@ -388,8 +390,13 @@ export default function SeguimientoServiciosClient({
       return;
     }
 
-    if (!cached && osis.length === 0) {
-      setLoading(true);
+    const requestId = ++fetchRequestIdRef.current;
+
+    if (!cached) {
+      setIsFetching(true);
+      if (osis.length === 0) {
+        setLoading(true);
+      }
     }
 
     try {
@@ -416,6 +423,9 @@ export default function SeguimientoServiciosClient({
         currentPage,
         itemsPerPage,
       );
+
+      // Discard stale responses from superseded filter/search requests
+      if (requestId !== fetchRequestIdRef.current) return;
 
       setOsis(pageData.osis);
       setTotalCount(pageData.totalCount);
@@ -454,9 +464,13 @@ export default function SeguimientoServiciosClient({
     } catch (err) {
       console.error("Error fetching OSIs for seguimiento:", err);
     } finally {
-      setLoading(false);
+      if (requestId === fetchRequestIdRef.current) {
+        setLoading(false);
+        setIsFetching(false);
+      }
     }
-  }, [filters, searchQuery, currentPage, itemsPerPage, filterMode, rescheduledOsiIds, noEjecutadasOsiIds, stepFilter, refreshTrigger, filterOptions, statuses, osis.length]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters, searchQuery, currentPage, itemsPerPage, filterMode, rescheduledOsiIds, noEjecutadasOsiIds, stepFilter, refreshTrigger, filterOptions, statuses]);
 
   // Re-fetch when filters, search, page, or tab changes (skip first render — server already loaded)
   useEffect(() => {
@@ -1355,7 +1369,11 @@ export default function SeguimientoServiciosClient({
                     Nro. OSI / Búsqueda
                   </label>
                   <div className="relative">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                    {isFetching ? (
+                      <Loader2 className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-blue-500 animate-spin" />
+                    ) : (
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                    )}
                     <input
                       type="text"
                       placeholder="Ej: 3543 o empresa..."
@@ -1567,7 +1585,7 @@ export default function SeguimientoServiciosClient({
             <p className="mt-2 text-sm text-gray-500">No se encontraron OSIs</p>
           </div>
         ) : (
-          <div>
+          <div className={isFetching ? "opacity-60 transition-opacity duration-150" : "transition-opacity duration-150"}>
             {/* Column headers */}
             <div className="flex items-center gap-3 px-4 py-2 border-b border-gray-200 bg-gray-50/50">
               <div className="w-4 flex-shrink-0" />

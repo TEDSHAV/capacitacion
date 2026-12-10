@@ -342,11 +342,16 @@ export async function getOSIsForManagement(
     // full evaluation for ALL matching OSIs). Heavy fields
     // (desglose_recursos_sesiones, sesiones_programadas) are fetched
     // separately below for only the page's OSIs.
+    // Skip expensive count:exact on page 1 for targeted nroOsi/search queries by
+    // fetching limit+1 rows; if <= limit rows come back, totalCount is exact.
+    const canSkipExactCount =
+      page === 1 && Boolean(filters.nroOsi?.trim() || filters.search?.trim());
+
     let query = supabase
       .from("v_osi_lista")
       .select(
         "id_osi, nro_osi, nombre_empresa, id_empresa, id_estatus, servicio, tipo_servicio, ejecutivo_negocios, fecha_emision, fecha_inicio_real, fecha_fin_real, horas_academicas_ejecucion, sesiones_ejecucion, direccion_ejecucion, codigo_cliente, participantes_ejecucion, id_ciudad_direccion_ejecucion_efectiva",
-        { count: "exact" },
+        canSkipExactCount ? undefined : { count: "exact" },
       );
 
     // Filter by tipo_servicio - only capacitacion
@@ -480,14 +485,18 @@ export async function getOSIsForManagement(
       query = query.not("id_osi", "in", `(${filters.excludeOsiIds.join(",")})`);
     }
 
-    // Apply pagination
+    // Apply pagination (fetch +1 when skipping exact count to detect overflow)
     const offset = (page - 1) * limit;
-    query = query.range(offset, offset + limit - 1);
+    const fetchLimit = canSkipExactCount ? limit + 1 : limit;
+    query = query.range(offset, offset + fetchLimit - 1);
 
     // Run main query — sort by fecha_emision desc, then id_osi desc as fallback for nulls
-    const { data, error, count } = await query
+    const { data: rawData, error, count } = await query
       .order("fecha_emision", { ascending: false, nullsFirst: false })
       .order("id_osi", { ascending: false });
+
+    const hasMore = canSkipExactCount && (rawData?.length ?? 0) > limit;
+    const data = hasMore ? rawData!.slice(0, limit) : rawData;
 
     if (error) {
       if ((error as any).code === "PGRST103") {
@@ -577,9 +586,15 @@ export async function getOSIsForManagement(
 
     await overlayRescheduledDatesOnOsis(supabase, enrichedOSIs);
 
+    const resolvedCount = canSkipExactCount
+      ? hasMore
+        ? offset + limit + 1
+        : (data?.length ?? 0)
+      : (count || 0);
+
     return {
       osis: enrichedOSIs,
-      totalCount: count || 0,
+      totalCount: resolvedCount,
     };
   } catch (err) {
     console.error("Unexpected error in getOSIsForManagement:", err);
