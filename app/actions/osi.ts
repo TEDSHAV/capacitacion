@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { cache } from "react";
 import {
   Empresa,
@@ -12,6 +12,7 @@ import {
   OSIStatus,
   OSIMetrics,
   OSIManagement,
+  SeguimientoPrefetchRows,
 } from "@/types";
 import {
   build_osi_preview_data,
@@ -252,23 +253,35 @@ export async function getOSIStatuses() {
 async function overlayRescheduledDatesOnOsis(
   supabase: Awaited<ReturnType<typeof createClient>>,
   osis: OSIManagement[],
+  preloaded?: { sesRows: unknown[]; stepRows: unknown[] },
 ): Promise<void> {
   const osiIds = osis.map((o) => o.id_osi).filter((id) => Number.isFinite(id) && id > 0);
   if (osiIds.length === 0) return;
 
   try {
-    const [sesRes, stepsRes] = await Promise.all([
-      supabase
-        .from("osi_sesion")
-        .select("id_osi, nro_sesion, fecha, fecha_reagendada, reagenda_count, fecha_ejecutada")
-        .in("id_osi", osiIds),
-      supabase
-        .from("capacitacion_proceso_steps")
-        .select("osi_id, nro_sesion, completed, step_metadata")
-        .in("osi_id", osiIds)
-        .eq("phase", "ejecucion")
-        .eq("step_key", "en_proceso"),
-    ]);
+    // Reuse rows already fetched in the caller's parallel batch when available
+    // (saves a full sequential DB roundtrip on every list request).
+    const [sesRes, stepsRes] = preloaded
+      ? [
+          { data: preloaded.sesRows },
+          {
+            data: (preloaded.stepRows as Array<{ phase?: string; step_key?: string }>).filter(
+              (s) => s.phase === "ejecucion" && s.step_key === "en_proceso",
+            ),
+          },
+        ]
+      : await Promise.all([
+          supabase
+            .from("osi_sesion")
+            .select("id_osi, nro_sesion, fecha, fecha_reagendada, reagenda_count, fecha_ejecutada")
+            .in("id_osi", osiIds),
+          supabase
+            .from("capacitacion_proceso_steps")
+            .select("osi_id, nro_sesion, phase, step_key, completed, step_metadata")
+            .in("osi_id", osiIds)
+            .eq("phase", "ejecucion")
+            .eq("step_key", "en_proceso"),
+        ]);
 
     const sesByOsi = new Map<number, Array<RawOsiSesionDateFields & { nro_sesion: number }>>();
     for (const s of (sesRes.data || []) as Array<RawOsiSesionDateFields & { id_osi: number; nro_sesion: number }>) {
@@ -332,6 +345,7 @@ export async function getOSIsForManagement(
   filters: OSIFilters = {},
   page = 1,
   limit = 20,
+  options: { includeSeguimientoPrefetch?: boolean } = {},
 ): Promise<OSISearchResult> {
   try {
     const supabase = await createClient();
@@ -517,10 +531,30 @@ export async function getOSIsForManagement(
     // Fetch heavy fields (desglose_recursos_sesiones, sesiones_programadas)
     // from v_osi_formato_completo for ONLY the page's OSIs. LATERAL for ~limit
     // rows is fast; the expensive part was count:exact over the full view.
+    // Everything below depends only on the page's OSI ids, so it all runs in ONE
+    // parallel batch: enrichment, reschedule overlay inputs and (optionally) every
+    // read the seguimiento auto-advance pipeline needs. Previously these were 4
+    // sequential roundtrips (~150-250 ms each).
+    const wantPrefetch = Boolean(options.includeSeguimientoPrefetch) && osiIds.length > 0;
+    const admin = wantPrefetch ? await createAdminClient() : null;
+    const certNros = Array.from(
+      new Set(
+        (data || [])
+          .map((o: any) => parseInt(String(o.nro_osi ?? "").replace(/[^\d]/g, ""), 10))
+          .filter((n: number) => Number.isFinite(n) && n > 0),
+      ),
+    ) as number[];
+    const emptyRows = Promise.resolve({ data: [] as any[] });
+
     const [
       heavyResult,
       statuses,
       ackResult,
+      sesRowsResult,
+      stepRowsResult,
+      assignRowsResult,
+      ejecRowsResult,
+      certRowsResult,
     ] = await Promise.all([
       osiIds.length > 0
         ? supabase
@@ -535,6 +569,40 @@ export async function getOSIsForManagement(
             .select("osi_id")
             .in("osi_id", osiIds)
         : Promise.resolve({ data: null }),
+      osiIds.length > 0
+        ? (admin ?? supabase)
+            .from("osi_sesion")
+            .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count")
+            .in("id_osi", osiIds)
+            .order("nro_sesion", { ascending: true })
+        : emptyRows,
+      osiIds.length > 0
+        ? wantPrefetch
+          ? admin!.from("capacitacion_proceso_steps").select("*").in("osi_id", osiIds)
+          : supabase
+              .from("capacitacion_proceso_steps")
+              .select("osi_id, nro_sesion, phase, step_key, completed, step_metadata")
+              .in("osi_id", osiIds)
+              .eq("phase", "ejecucion")
+              .eq("step_key", "en_proceso")
+        : emptyRows,
+      wantPrefetch
+        ? admin!
+            .from("facilitador_osi_assignments")
+            .select("osi_id, facilitador_id, nro_sesion")
+            .in("osi_id", osiIds)
+            .eq("is_active", true)
+        : emptyRows,
+      wantPrefetch
+        ? admin!.from("ejecucion_osi").select("id, nro_osi_secuencial").in("id", osiIds)
+        : emptyRows,
+      wantPrefetch && certNros.length > 0
+        ? admin!
+            .from("certificados")
+            .select("nro_osi, created_at, fecha_emision")
+            .in("nro_osi", certNros)
+            .is("motivo_anulacion", null)
+        : emptyRows,
     ]);
 
     const heavyMap = new Map<
@@ -584,7 +652,21 @@ export async function getOSIsForManagement(
       } as OSIManagement;
     });
 
-    await overlayRescheduledDatesOnOsis(supabase, enrichedOSIs);
+    await overlayRescheduledDatesOnOsis(supabase, enrichedOSIs, {
+      sesRows: (sesRowsResult.data as unknown[]) || [],
+      stepRows: (stepRowsResult.data as unknown[]) || [],
+    });
+
+    const seguimientoPrefetch: SeguimientoPrefetchRows | undefined = wantPrefetch
+      ? {
+          sesionRows: (sesRowsResult.data as Array<Record<string, unknown>>) || [],
+          stepRows: (stepRowsResult.data as Array<Record<string, unknown>>) || [],
+          assignmentRows: (assignRowsResult.data as Array<Record<string, unknown>>) || [],
+          ejecRows: (ejecRowsResult.data as SeguimientoPrefetchRows["ejecRows"]) || [],
+          certRows: (certRowsResult.data as SeguimientoPrefetchRows["certRows"]) || [],
+          certNros,
+        }
+      : undefined;
 
     const resolvedCount = canSkipExactCount
       ? hasMore
@@ -595,6 +677,7 @@ export async function getOSIsForManagement(
     return {
       osis: enrichedOSIs,
       totalCount: resolvedCount,
+      seguimientoPrefetch,
     };
   } catch (err) {
     console.error("Unexpected error in getOSIsForManagement:", err);

@@ -1149,9 +1149,26 @@ export interface OSISesion {
   costo_honorarios_instructor: number | null;
 }
 
+/**
+ * Raw rows fetched alongside the OSI list page so the seguimiento pipeline
+ * (autoAdvanceEjecucionSteps) can skip its own sequential re-fetch.
+ * All rows are scoped to the page's OSI ids and fetched with the admin client.
+ */
+export interface SeguimientoPrefetchRows {
+  sesionRows: Array<Record<string, unknown>>;
+  stepRows: Array<Record<string, unknown>>;
+  assignmentRows: Array<Record<string, unknown>>;
+  ejecRows: Array<{ id: number; nro_osi_secuencial: string | number | null }>;
+  /** Certificates matched by the numeric part of each page OSI's nro_osi. */
+  certRows: Array<{ nro_osi: number; created_at: string; fecha_emision: string | null }>;
+  /** Numeric nro_osi values already covered by certRows. */
+  certNros: number[];
+}
+
 export interface OSISearchResult {
   osis: OSIManagement[];
   totalCount: number;
+  seguimientoPrefetch?: SeguimientoPrefetchRows;
   metrics?: {
     total_hours: number;
     total_sesiones: number;

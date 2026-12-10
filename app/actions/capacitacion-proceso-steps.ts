@@ -1,5 +1,6 @@
 "use server";
 
+import { after } from "next/server";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import {
   ProcesoPhase,
@@ -11,7 +12,7 @@ import {
   ALL_STEPS,
   isPostServiceOrSubsequentStep,
 } from "@/lib/proceso-steps";
-import type { OSIAttachment, OSISesion, OSIManagement, OSIFilters } from "@/types";
+import type { OSIAttachment, OSISesion, OSIManagement, OSIFilters, SeguimientoPrefetchRows } from "@/types";
 import { getOSIsForManagement } from "@/app/actions/osi";
 import {
   syncOsiEjecutadoToShell,
@@ -598,6 +599,7 @@ export async function autoAdvanceEjecucionSteps(
     sesiones_ejecucion?: number | null;
     sesiones_solped?: number | null;
   }[],
+  prefetched?: SeguimientoPrefetchRows,
 ): Promise<AutoAdvanceResult> {
   const emptyResult: AutoAdvanceResult = {
     stepsByOsi: new Map(),
@@ -636,26 +638,59 @@ export async function autoAdvanceEjecucionSteps(
     const certsByOsiId = new Map<number, Array<{ created_at: string; fecha_emision: string | null }>>();
 
     try {
-      const [sesionResult, stepsResult, assignmentsResult, ejecResult] = await Promise.all([
-        admin
-          .from("osi_sesion")
-          .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count")
-          .in("id_osi", osiIds)
-          .order("nro_sesion", { ascending: true }),
-        admin
-          .from("capacitacion_proceso_steps")
-          .select("*")
-          .in("osi_id", osiIds),
-        admin
-          .from("facilitador_osi_assignments")
-          .select("osi_id, facilitador_id, nro_sesion")
-          .in("osi_id", osiIds)
-          .eq("is_active", true),
-        admin
-          .from("ejecucion_osi")
-          .select("id, nro_osi_secuencial")
-          .in("id", osiIds),
-      ]);
+      type Rows = { data: unknown[] | null };
+      const initialNros = Array.from(nroOsiIntToIds.keys());
+      let sesionResult: Rows;
+      let stepsResult: Rows;
+      let assignmentsResult: Rows;
+      let ejecResult: Rows;
+      let certRowsRaw: { nro_osi: number; created_at: string; fecha_emision: string | null }[] = [];
+      let certCoveredNros = new Set<number>();
+
+      if (prefetched) {
+        // Rows were already fetched in the list query's parallel batch — no roundtrip.
+        sesionResult = { data: prefetched.sesionRows };
+        stepsResult = { data: prefetched.stepRows };
+        assignmentsResult = { data: prefetched.assignmentRows };
+        ejecResult = { data: prefetched.ejecRows };
+        certRowsRaw = prefetched.certRows;
+        certCoveredNros = new Set(prefetched.certNros);
+      } else {
+        // All reads in ONE parallel batch (certificados no longer waits for ejecucion_osi).
+        const [s, st, a, e, c] = await Promise.all([
+          admin
+            .from("osi_sesion")
+            .select("id, id_osi, nro_sesion, fecha, hora_inicio, hora_fin, fecha_ejecutada, fecha_reagendada, hora_reagendada, reagenda_count")
+            .in("id_osi", osiIds)
+            .order("nro_sesion", { ascending: true }),
+          admin
+            .from("capacitacion_proceso_steps")
+            .select("*")
+            .in("osi_id", osiIds),
+          admin
+            .from("facilitador_osi_assignments")
+            .select("osi_id, facilitador_id, nro_sesion")
+            .in("osi_id", osiIds)
+            .eq("is_active", true),
+          admin
+            .from("ejecucion_osi")
+            .select("id, nro_osi_secuencial")
+            .in("id", osiIds),
+          initialNros.length > 0
+            ? admin
+                .from("certificados")
+                .select("nro_osi, created_at, fecha_emision")
+                .in("nro_osi", initialNros)
+                .is("motivo_anulacion", null)
+            : Promise.resolve({ data: [] }),
+        ]);
+        sesionResult = s;
+        stepsResult = st;
+        assignmentsResult = a;
+        ejecResult = e;
+        certRowsRaw = (c.data || []) as typeof certRowsRaw;
+        certCoveredNros = new Set(initialNros);
+      }
 
       if (ejecResult.data) {
         for (const row of ejecResult.data as { id: number; nro_osi_secuencial: string | number | null }[]) {
@@ -668,15 +703,20 @@ export async function autoAdvanceEjecucionSteps(
         }
       }
 
-      const nroOsiInts = Array.from(nroOsiIntToIds.keys());
-      if (nroOsiInts.length > 0) {
-        const { data: certRows } = await admin
+      // Rare: ejecucion_osi.nro_osi_secuencial differs from the OSI's own number.
+      // Only then do we need a follow-up certificados query.
+      const extraNros = Array.from(nroOsiIntToIds.keys()).filter((n) => !certCoveredNros.has(n));
+      if (extraNros.length > 0) {
+        const { data: extraCerts } = await admin
           .from("certificados")
           .select("nro_osi, created_at, fecha_emision")
-          .in("nro_osi", nroOsiInts)
+          .in("nro_osi", extraNros)
           .is("motivo_anulacion", null);
+        certRowsRaw = [...certRowsRaw, ...((extraCerts || []) as typeof certRowsRaw)];
+      }
 
-        for (const c of (certRows || []) as { nro_osi: number; created_at: string; fecha_emision: string | null }[]) {
+      {
+        for (const c of certRowsRaw) {
           if (c.nro_osi == null) continue;
           const targetIds = nroOsiIntToIds.get(c.nro_osi) || [];
           for (const osiId of targetIds) {
@@ -850,7 +890,17 @@ export async function autoAdvanceEjecucionSteps(
             const currentCompletedAt = elabRec?.completed_at;
             const certCreatedAt = minCreatedAt;
 
-            if (!isElabCompleted || (certCreatedAt && currentCompletedAt !== certCreatedAt)) {
+            // Compare as instants: Postgres returns timestamptz with "+00:00" while
+            // certificados.created_at comes back without a suffix, so a raw string
+            // compare always differed and re-upserted this step on EVERY page load.
+            const sameInstant = (a?: string | null, b?: string | null) => {
+              if (!a || !b) return false;
+              const toMs = (s: string) =>
+                Date.parse(/[Zz]$|[+-]\d{2}:?\d{2}$/.test(s) ? s : `${s}Z`);
+              return toMs(a) === toMs(b);
+            };
+
+            if (!isElabCompleted || (certCreatedAt && !sameInstant(currentCompletedAt, certCreatedAt))) {
               upserts.push({
                 osi_id: osi.id_osi,
                 nro_sesion: nroSesion,
@@ -907,31 +957,7 @@ export async function autoAdvanceEjecucionSteps(
       }
     }
 
-    // Single batch upsert for seeding (ignoreDuplicates → only inserts missing rows)
-    if (seedRows.length > 0) {
-      const { error: seedError } = await admin
-        .from("capacitacion_proceso_steps")
-        .upsert(seedRows, { onConflict: "osi_id,nro_sesion,phase,step_key", ignoreDuplicates: true });
-
-      if (seedError) {
-        console.error("Error seeding proceso steps (batch):", JSON.stringify(seedError, null, 2));
-      }
-    }
-
-    if (upserts.length > 0) {
-      const { error: upsertError } = await admin
-        .from("capacitacion_proceso_steps")
-        .upsert(upserts, { onConflict: "osi_id,nro_sesion,phase,step_key" });
-
-      if (upsertError) {
-        console.error("Error auto-advancing ejecucion steps:", JSON.stringify(upsertError, null, 2));
-      }
-    }
-
-    // Sync auto-advanced `en_proceso` steps to the shell's OSI status tables.
-    // Only the `en_proceso` step_key triggers the shell sync.
-    // Group by osiId to call recalcOsiEstatusFromSteps once per OSI after
-    // all its sessions are synced.
+    // Compute which `en_proceso` steps need shell status sync (auto-advanced + self-healed).
     const enProcesoUpsertsByOsi = new Map<number, Array<{ nro_sesion: number; sessionDate: string | null }>>();
     for (const u of upserts) {
       if (u.step_key !== "en_proceso" || !u.completed) continue;
@@ -966,20 +992,53 @@ export async function autoAdvanceEjecucionSteps(
       }
     }
 
-    // Sync auto-advanced and self-healed `en_proceso` steps to shell status tables in parallel.
-    // We await all sync calls to guarantee database consistency.
-    const syncPromises: Promise<void>[] = [];
-    for (const [osiId, sessions] of enProcesoUpsertsByOsi) {
-      for (const { nro_sesion, sessionDate } of sessions) {
-        syncPromises.push(
-          syncOsiEjecutadoToShell(osiId, nro_sesion, true, sessionDate).catch((err) =>
-            console.error("[autoAdvanceEjecucionSteps] syncOsiEjecutadoToShell failed:", err),
-          ),
-        );
+    // Persist seeded rows, auto-advanced steps, and shell status syncs AFTER sending the
+    // response (`stepsByOsi` below is already constructed in memory from pre-upsert state
+    // + `seedRows` + `upserts`, so awaiting DB writes here only added latency to reads).
+    if (seedRows.length > 0 || upserts.length > 0 || enProcesoUpsertsByOsi.size > 0) {
+      const persistWork = async () => {
+        try {
+          const bgAdmin = await createAdminClient();
+          if (seedRows.length > 0) {
+            const { error: seedError } = await bgAdmin
+              .from("capacitacion_proceso_steps")
+              .upsert(seedRows, { onConflict: "osi_id,nro_sesion,phase,step_key", ignoreDuplicates: true });
+            if (seedError) {
+              console.error("Error seeding proceso steps (batch):", JSON.stringify(seedError, null, 2));
+            }
+          }
+          if (upserts.length > 0) {
+            const { error: upsertError } = await bgAdmin
+              .from("capacitacion_proceso_steps")
+              .upsert(upserts, { onConflict: "osi_id,nro_sesion,phase,step_key" });
+            if (upsertError) {
+              console.error("Error auto-advancing ejecucion steps:", JSON.stringify(upsertError, null, 2));
+            }
+          }
+          const syncPromises: Promise<void>[] = [];
+          for (const [osiId, sessions] of enProcesoUpsertsByOsi) {
+            for (const { nro_sesion, sessionDate } of sessions) {
+              syncPromises.push(
+                syncOsiEjecutadoToShell(osiId, nro_sesion, true, sessionDate).catch((err) =>
+                  console.error("[autoAdvanceEjecucionSteps] syncOsiEjecutadoToShell failed:", err),
+                ),
+              );
+            }
+          }
+          if (syncPromises.length > 0) {
+            await Promise.all(syncPromises);
+          }
+        } catch (bgErr) {
+          console.error("[autoAdvanceEjecucionSteps] Background persist error:", bgErr);
+        }
+      };
+
+      try {
+        after(persistWork);
+      } catch {
+        // Fallback if invoked outside a Next.js request context (e.g. scripts/tests)
+        await persistWork();
       }
-    }
-    if (syncPromises.length > 0) {
-      await Promise.all(syncPromises);
     }
 
     // Build the returned steps map from the existing stepsLookup + applied upserts
@@ -1174,14 +1233,22 @@ export async function getSeguimientoPageData(
   }
 
   // On default page load, proactively auto-advance any pending past sessions across all OSIs
-  // so that OSIs on subsequent pages stay up to date without requiring manual pagination.
+  // in the background after sending the response so initial/reset loads never block on it.
   if (isDefaultQuery) {
-    await autoAdvanceAllPendingPastSessions().catch((err) =>
-      console.error("[getSeguimientoPageData] autoAdvanceAllPendingPastSessions error:", err),
-    );
+    const runGlobalAdvance = () =>
+      autoAdvanceAllPendingPastSessions().catch((err) =>
+        console.error("[getSeguimientoPageData] autoAdvanceAllPendingPastSessions error:", err),
+      );
+    try {
+      after(runGlobalAdvance);
+    } catch {
+      void runGlobalAdvance();
+    }
   }
 
-  const result = await getOSIsForManagement(filters, page, limit);
+  const result = await getOSIsForManagement(filters, page, limit, {
+    includeSeguimientoPrefetch: true,
+  });
   const osis = (result.osis || []) as OSIManagement[];
 
   if (osis.length === 0) {
@@ -1203,6 +1270,7 @@ export async function getSeguimientoPageData(
       sesiones_ejecucion: o.sesiones_ejecucion ?? null,
       sesiones_solped: o.sesiones_solped ?? null,
     })),
+    result.seguimientoPrefetch,
   );
 
   const { stepsPlain, sessionsPlain } = serializeAutoAdvanceResult(autoResult);

@@ -184,6 +184,8 @@ export default function SeguimientoServiciosClient({
   const [loading, setLoading] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
   const fetchRequestIdRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
   const [osis, setOsis] = useState<OSIManagement[]>(initialOsis);
   const [totalCount, setTotalCount] = useState(initialTotalCount);
   const [searchInput, setSearchInput] = useState("");
@@ -268,10 +270,12 @@ export default function SeguimientoServiciosClient({
 
   // Debounce search input → searchQuery (sent to server)
   useEffect(() => {
+    // Cancel any background prefetch as soon as user starts typing
+    prefetchAbortRef.current?.abort();
     const t = setTimeout(() => {
       setSearchQuery(searchInput);
       setCurrentPage(1);
-    }, 400);
+    }, 250);
     return () => clearTimeout(t);
   }, [searchInput]);
 
@@ -376,6 +380,10 @@ export default function SeguimientoServiciosClient({
   }, []);
 
   const fetchOSIs = useCallback(async () => {
+    // Abort any superseded filter request or background prefetch immediately
+    fetchAbortRef.current?.abort();
+    prefetchAbortRef.current?.abort();
+
     const key = cacheKey(filters, searchQuery, currentPage, itemsPerPage, filterMode, rescheduledOsiIds.length, noEjecutadasOsiIds.length, stepFilter);
     const cached = moduleCache.get(key);
 
@@ -387,10 +395,13 @@ export default function SeguimientoServiciosClient({
       setStepsByOsi(plainToStepsMap(cached.stepsPlain));
       setSessionsByOsi(plainToSessionsMap(cached.sessionsPlain));
       setLoading(false);
+      setIsFetching(false);
       return;
     }
 
     const requestId = ++fetchRequestIdRef.current;
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
 
     if (!cached) {
       setIsFetching(true);
@@ -417,15 +428,26 @@ export default function SeguimientoServiciosClient({
         }
       }
 
-      // Single server-side round-trip for OSIs + steps + sessions
-      const pageData = await getSeguimientoPageData(
-        filterPayload,
-        currentPage,
-        itemsPerPage,
-      );
+      // Fetch via API route (bypasses Next.js's sequential Server Action queue and supports AbortController)
+      const res = await fetch("/api/capacitacion/seguimiento", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filters: filterPayload,
+          page: currentPage,
+          limit: itemsPerPage,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const pageData = (await res.json()) as Awaited<ReturnType<typeof getSeguimientoPageData>>;
 
       // Discard stale responses from superseded filter/search requests
-      if (requestId !== fetchRequestIdRef.current) return;
+      if (controller.signal.aborted || requestId !== fetchRequestIdRef.current) return;
 
       setOsis(pageData.osis);
       setTotalCount(pageData.totalCount);
@@ -462,6 +484,7 @@ export default function SeguimientoServiciosClient({
         statuses,
       }).catch(() => {});
     } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       console.error("Error fetching OSIs for seguimiento:", err);
     } finally {
       if (requestId === fetchRequestIdRef.current) {
@@ -481,18 +504,20 @@ export default function SeguimientoServiciosClient({
     fetchOSIs();
   }, [fetchOSIs]);
 
-  // --- Prefetch next page in the background ---
+  // --- Prefetch next page in the background (only when idle & not typing/fetching) ---
   useEffect(() => {
-    if (loading) return;
+    if (loading || isFetching || searchInput !== searchQuery) return;
     const totalPages = Math.ceil(totalCount / itemsPerPage);
     if (currentPage >= totalPages) return;
     const nextPage = currentPage + 1;
     const nextKey = cacheKey(filters, searchQuery, nextPage, itemsPerPage, filterMode, rescheduledOsiIds.length, noEjecutadasOsiIds.length, stepFilter);
     if (moduleCache.has(nextKey)) return;
 
-    let cancelled = false;
+    const controller = new AbortController();
+    prefetchAbortRef.current = controller;
+
     const timer = setTimeout(async () => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       try {
         const filterPayload: OSIFilters = {
           ...filters,
@@ -510,12 +535,20 @@ export default function SeguimientoServiciosClient({
           }
         }
 
-        const pageData = await getSeguimientoPageData(
-          filterPayload,
-          nextPage,
-          itemsPerPage,
-        );
-        if (cancelled) return;
+        const res = await fetch("/api/capacitacion/seguimiento", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filters: filterPayload,
+            page: nextPage,
+            limit: itemsPerPage,
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok || controller.signal.aborted) return;
+
+        const pageData = (await res.json()) as Awaited<ReturnType<typeof getSeguimientoPageData>>;
+        if (controller.signal.aborted) return;
 
         moduleCache.set(nextKey, {
           osis: pageData.osis,
@@ -529,15 +562,15 @@ export default function SeguimientoServiciosClient({
           if (firstKey) moduleCache.delete(firstKey);
         }
       } catch {
-        // Silently catch background prefetch errors
+        // Silently ignore aborted or failed background prefetches
       }
-    }, 300);
+    }, 1200);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [currentPage, totalCount, itemsPerPage, filters, searchQuery, filterMode, rescheduledOsiIds.length, rescheduledOsiIds, stepFilter, loading]);
+  }, [currentPage, totalCount, itemsPerPage, filters, searchQuery, searchInput, filterMode, rescheduledOsiIds.length, rescheduledOsiIds, noEjecutadasOsiIds, stepFilter, loading, isFetching]);
 
   const handleToggleStep = useCallback(
     async (
