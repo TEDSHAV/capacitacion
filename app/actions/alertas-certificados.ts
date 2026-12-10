@@ -241,6 +241,7 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
       emitido_en_otra_osi: boolean | null;
       osi_referencia_id: number | null;
       nro_osi_referencia: string | null;
+      no_emite_certificados?: boolean | null;
     }
 
     const [ejecRows, ajusteRows] = await Promise.all([
@@ -256,7 +257,7 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
         (chunk) =>
           supabase
             .from("capacitacion_indicadores_ajustes")
-            .select("osi_id, fecha_ejecucion, fecha_emision, motivo, emitido_en_otra_osi, osi_referencia_id, nro_osi_referencia")
+            .select("*")
             .in("osi_id", chunk),
       ),
     ]);
@@ -521,6 +522,14 @@ export async function getAlertasCertificadosPendientes(): Promise<AlertasCertifi
       }
 
       if (hasCerts) continue; // Already has certificates (directly or via parent OSI), skip!
+
+      // Skip OSIs explicitly marked as not issuing certificates/carnets
+      if (
+        ajuste?.no_emite_certificados ||
+        (ajuste?.motivo && /\[No emite certificados\]/i.test(ajuste.motivo))
+      ) {
+        continue;
+      }
 
       // If this is a child OSI in a service group whose certificates are pending,
       // it should NOT create a duplicate alert because the primary parent OSI

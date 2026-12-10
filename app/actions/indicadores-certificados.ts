@@ -243,6 +243,7 @@ export async function getIndicadoresCertificados72h(
       emitido_en_otra_osi?: boolean | null;
       osi_referencia_id?: number | null;
       nro_osi_referencia?: string | null;
+      no_emite_certificados?: boolean | null;
     };
     interface UploadRecord {
       osi_id: number;
@@ -638,13 +639,16 @@ export async function getIndicadoresCertificados72h(
 
       // If user specified an actual execution date, consider service executed
       const effectiveIsEjecutada = fechaEjecucionAjustada ? true : isEjecutada;
+      const noEmiteCertificados =
+        Boolean(ajuste?.no_emite_certificados) ||
+        Boolean(ajuste?.motivo && /\[No emite certificados\]/i.test(ajuste.motivo));
 
       let diasHabiles: number | null = null;
       let estado: IndicadorEstado;
       let brechaDias: number | null = null;
       let sospechoso = false;
 
-      if (!fechaEjecucion) {
+      if (noEmiteCertificados || !fechaEjecucion) {
         estado = "no_aplica";
       } else {
         const execDate = parseDate(fechaEjecucion);
@@ -806,6 +810,7 @@ export async function getIndicadoresCertificados72h(
           ajuste?.nro_osi_referencia ??
           (ajuste?.motivo?.match(/OSI-[\w-]+/i)?.[0] ?? null),
         osiReferenciaId: ajuste?.osi_referencia_id ?? null,
+        noEmiteCertificados,
         fechaCargaSoportes,
         diasCargaFacilitador,
         soportesCompletos,
@@ -980,7 +985,7 @@ export async function getIndicadoresCertificados72h(
       let groupBrechaDias: number | null = null;
       let groupSospechoso = false;
 
-      if (!groupFechaEjecucion) {
+      if (parentRow.noEmiteCertificados || !groupFechaEjecucion) {
         groupEstado = "no_aplica";
       } else {
         const execDate = parseDate(groupFechaEjecucion);

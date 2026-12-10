@@ -10,6 +10,7 @@ export interface SaveIndicadorAjusteParams {
   emitidoEnOtraOsi?: boolean;
   osiReferenciaId?: number | null;
   nroOsiReferencia?: string | null;
+  noEmiteCertificados?: boolean;
 }
 
 export interface OsiReferenciaOption {
@@ -36,6 +37,7 @@ export async function saveIndicadorAjuste({
   emitidoEnOtraOsi = false,
   osiReferenciaId = null,
   nroOsiReferencia = null,
+  noEmiteCertificados = false,
 }: SaveIndicadorAjusteParams): Promise<{ success: boolean; error?: string }> {
   if (!Number.isFinite(osiId) || osiId <= 0) {
     return { success: false, error: "ID de OSI inválido" };
@@ -45,7 +47,8 @@ export async function saveIndicadorAjuste({
   const cleanEjecucion = fechaEjecucion?.trim() ? fechaEjecucion.trim() : null;
   const cleanEmision = fechaEmision?.trim() ? fechaEmision.trim() : null;
   let cleanMotivo = motivo?.trim() ? motivo.trim() : null;
-  const isOtraOsi = Boolean(emitidoEnOtraOsi);
+  const isNoEmite = Boolean(noEmiteCertificados);
+  const isOtraOsi = !isNoEmite && Boolean(emitidoEnOtraOsi);
   const cleanNroRef = nroOsiReferencia?.trim() ? nroOsiReferencia.trim() : null;
 
   if (cleanEjecucion && !DATE_REGEX.test(cleanEjecucion)) {
@@ -59,6 +62,9 @@ export async function saveIndicadorAjuste({
   if (isOtraOsi && cleanNroRef && !cleanMotivo) {
     cleanMotivo = `Certificados emitidos en ${cleanNroRef}`;
   }
+  if (isNoEmite && !cleanMotivo) {
+    cleanMotivo = "No emite certificados ni carnets";
+  }
 
   try {
     const supabase = await createClient();
@@ -68,8 +74,8 @@ export async function saveIndicadorAjuste({
 
     const admin = await createAdminClient();
 
-    // If both dates are empty/null and not linked to another OSI, clear the adjustment record
-    if (!cleanEjecucion && !cleanEmision && !isOtraOsi) {
+    // If all override fields are empty/false, clear the adjustment record
+    if (!cleanEjecucion && !cleanEmision && !isOtraOsi && !isNoEmite) {
       const { error: delError } = await admin
         .from("capacitacion_indicadores_ajustes")
         .delete()
@@ -86,11 +92,12 @@ export async function saveIndicadorAjuste({
     const fullPayload: Record<string, unknown> = {
       osi_id: osiId,
       fecha_ejecucion: cleanEjecucion,
-      fecha_emision: cleanEmision,
+      fecha_emision: isNoEmite ? null : cleanEmision,
       motivo: cleanMotivo,
       emitido_en_otra_osi: isOtraOsi,
       osi_referencia_id: isOtraOsi ? osiReferenciaId : null,
       nro_osi_referencia: isOtraOsi ? cleanNroRef : null,
+      no_emite_certificados: isNoEmite,
       updated_at: new Date().toISOString(),
       updated_by: user?.id ?? null,
     };
@@ -104,13 +111,17 @@ export async function saveIndicadorAjuste({
       const isColumnMissing =
         upsertError.message.includes("column") ||
         upsertError.message.includes("emitido_en_otra_osi") ||
-        upsertError.message.includes("osi_referencia_id");
+        upsertError.message.includes("osi_referencia_id") ||
+        upsertError.message.includes("no_emite_certificados");
 
       if (isColumnMissing) {
         console.warn("[indicadores-ajustes] New columns not found in DB yet, falling back to basic columns:", upsertError.message);
-        const fallbackMotivo = isOtraOsi && cleanNroRef && !cleanMotivo?.includes(cleanNroRef)
-          ? `[Emitido en ${cleanNroRef}] ${cleanMotivo || ""}`.trim()
-          : cleanMotivo;
+        let fallbackMotivo = cleanMotivo;
+        if (isNoEmite && !fallbackMotivo?.includes("[No emite certificados]")) {
+          fallbackMotivo = `[No emite certificados] ${fallbackMotivo || ""}`.trim();
+        } else if (isOtraOsi && cleanNroRef && !fallbackMotivo?.includes(cleanNroRef)) {
+          fallbackMotivo = `[Emitido en ${cleanNroRef}] ${fallbackMotivo || ""}`.trim();
+        }
 
         const { error: fallbackError } = await admin
           .from("capacitacion_indicadores_ajustes")
@@ -118,7 +129,7 @@ export async function saveIndicadorAjuste({
             {
               osi_id: osiId,
               fecha_ejecucion: cleanEjecucion,
-              fecha_emision: cleanEmision,
+              fecha_emision: isNoEmite ? null : cleanEmision,
               motivo: fallbackMotivo,
               updated_at: new Date().toISOString(),
               updated_by: user?.id ?? null,

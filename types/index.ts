@@ -2086,6 +2086,8 @@ export interface IndicadorOsiRow {
   emitidoEnOtraOsi?: boolean;
   osiReferenciaId?: number | null;
   nroOsiReferencia?: string | null;
+  // Flag for courses/services that do not issue certificates or carnets (excluded from 72h KPI)
+  noEmiteCertificados?: boolean;
   // Service Grouping (multiple OSIs representing 1 actual service)
   isParentService?: boolean;
   isChildService?: boolean;

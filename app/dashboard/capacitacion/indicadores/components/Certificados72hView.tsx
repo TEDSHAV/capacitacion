@@ -116,7 +116,14 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
           : "bg-red-50 text-red-700 border-red-200";
 
   const adjustedCount = useMemo(
-    () => rows.filter((r) => r.fechaEjecucionAjustada || r.fechaEmisionAjustada || r.emitidoEnOtraOsi).length,
+    () =>
+      rows.filter(
+        (r) =>
+          r.fechaEjecucionAjustada ||
+          r.fechaEmisionAjustada ||
+          r.emitidoEnOtraOsi ||
+          r.noEmiteCertificados
+      ).length,
     [rows]
   );
 
@@ -206,7 +213,13 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
     }
 
     if (filterEstado === "ajustadas") {
-      result = result.filter((r) => r.fechaEjecucionAjustada || r.fechaEmisionAjustada || r.emitidoEnOtraOsi);
+      result = result.filter(
+        (r) =>
+          r.fechaEjecucionAjustada ||
+          r.fechaEmisionAjustada ||
+          r.emitidoEnOtraOsi ||
+          r.noEmiteCertificados
+      );
     } else if (filterEstado === "legado") {
       result = result.filter((r) => r.fechaEmisionAjustada && isLegacyMotivo(r.motivoAjuste));
     } else if (filterEstado === "otra_osi") {
@@ -1095,7 +1108,14 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                           <div className="flex items-center justify-between gap-1">
                             <div className="flex flex-col">
                               <div className="flex items-center gap-1">
-                                {r.fechaEmision ? (
+                                {r.noEmiteCertificados ? (
+                                  <span
+                                    className="text-slate-500 font-medium italic"
+                                    title={r.motivoAjuste || "No emite certificados ni carnets"}
+                                  >
+                                    No emite
+                                  </span>
+                                ) : r.fechaEmision ? (
                                   <span
                                     className={`font-medium ${
                                       r.fechaEmisionAjustada || r.emitidoEnOtraOsi
@@ -1275,8 +1295,11 @@ export default function Certificados72hView({ aggregates, rows, mesLabel, onRefr
                             </span>
                           )}
                           {r.estado === "no_aplica" && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 font-medium">
-                              N/A
+                            <span
+                              className="inline-flex items-center px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium"
+                              title={r.motivoAjuste || undefined}
+                            >
+                              {r.noEmiteCertificados ? "No emite cert." : "N/A"}
                             </span>
                           )}
                         </td>

@@ -292,17 +292,40 @@ export async function getOsisDeHoy(): Promise<ResumenOsisHoy> {
         session.fecha_reagendada === todayStr ||
         (stepIsRescheduled && stepNewDate === todayStr && !step?.completed);
 
+      // Exclude sessions that were already executed on a different date (e.g. rescheduled earlier & completed)
+      const rawExecDate =
+        (typeof session.fecha_ejecutada === "string" &&
+          session.fecha_ejecutada.trim().slice(0, 10)) ||
+        (typeof meta.fecha_ejecutada === "string" &&
+          meta.fecha_ejecutada.trim().slice(0, 10)) ||
+        null;
+      const isExecuted = Boolean(step?.completed || rawExecDate);
+      if (isExecuted && rawExecDate && rawExecDate !== todayStr) {
+        continue;
+      }
+      if (isExecuted && session.fecha_reagendada && session.fecha_reagendada !== todayStr) {
+        continue;
+      }
+      // Exclude sessions whose active rescheduled date was already in the past
+      if (
+        !isRescheduledOntoToday &&
+        session.fecha_reagendada &&
+        session.fecha_reagendada < todayStr
+      ) {
+        continue;
+      }
+
       const isRescheduledAwayFromToday =
         !isRescheduledOntoToday &&
         session.fecha === todayStr &&
-        !session.fecha_ejecutada &&
+        !isExecuted &&
         (Boolean(session.fecha_reagendada && session.fecha_reagendada !== todayStr) ||
           ((session.reagenda_count ?? 0) > 0 && !session.fecha_reagendada) ||
           (stepIsRescheduled && !step?.completed));
 
       // Determine execution status
       let status: OsiHoyStatus = "pendiente";
-      if (step?.completed || session.fecha_ejecutada) {
+      if (isExecuted) {
         status = "en_proceso";
       } else if (isRescheduledOntoToday) {
         // Rescheduled FOR today — actionable so staff can confirm or manage execution today

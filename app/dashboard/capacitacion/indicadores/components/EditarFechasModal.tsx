@@ -16,6 +16,7 @@ import {
   Search,
   Unlink,
   Check,
+  Ban,
 } from "lucide-react";
 import type { IndicadorOsiRow } from "@/types";
 import { parseDate, toDateStr, businessDaysInclusive } from "@/lib/business-days";
@@ -81,8 +82,8 @@ export default function EditarFechasModal({
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Otra OSI linking state
-  const [modeEmision, setModeEmision] = useState<"directo" | "otra_osi">("directo");
+  // Otra OSI linking / no-cert mode state
+  const [modeEmision, setModeEmision] = useState<"directo" | "otra_osi" | "no_emite">("directo");
   const [selectedRefOsi, setSelectedRefOsi] = useState<{
     osiId: number;
     nroOsi: string;
@@ -106,7 +107,10 @@ export default function EditarFechasModal({
       setSearchResults([]);
       setIsChangingRef(false);
 
-      if (row.emitidoEnOtraOsi || initialFocusField === "otra_osi") {
+      if (row.noEmiteCertificados) {
+        setModeEmision("no_emite");
+        setSelectedRefOsi(null);
+      } else if (row.emitidoEnOtraOsi || initialFocusField === "otra_osi") {
         setModeEmision("otra_osi");
         if (row.nroOsiReferencia) {
           setSelectedRefOsi({
@@ -199,11 +203,22 @@ export default function EditarFechasModal({
   );
 
   const isCurrentlyAdjusted = Boolean(
-    row?.fechaEjecucionAjustada || row?.fechaEmisionAjustada || row?.emitidoEnOtraOsi
+    row?.fechaEjecucionAjustada ||
+      row?.fechaEmisionAjustada ||
+      row?.emitidoEnOtraOsi ||
+      row?.noEmiteCertificados
   );
 
   // Live simulation of the SLA calculation with the currently entered dates
   const liveSimulation = useMemo(() => {
+    if (modeEmision === "no_emite") {
+      return {
+        estado: "no_aplica" as const,
+        label: "No emite certificados ni carnets · Excluida del KPI 72h",
+        color: "text-slate-700 bg-slate-100 border-slate-300",
+      };
+    }
+
     if (!fechaEjecucion) {
       return {
         estado: "no_aplica" as const,
@@ -306,15 +321,17 @@ export default function EditarFechasModal({
     setSaving(true);
 
     try {
-      const isOtra = modeEmision === "otra_osi" && Boolean(selectedRefOsi);
+      const isNoEmite = modeEmision === "no_emite";
+      const isOtra = !isNoEmite && modeEmision === "otra_osi" && Boolean(selectedRefOsi);
       const res = await saveIndicadorAjuste({
         osiId: row.osiId,
         fechaEjecucion: fechaEjecucion || null,
-        fechaEmision: fechaEmision || null,
+        fechaEmision: isNoEmite ? null : fechaEmision || null,
         motivo: motivo.trim() || null,
         emitidoEnOtraOsi: isOtra,
         osiReferenciaId: isOtra ? selectedRefOsi?.osiId : null,
         nroOsiReferencia: isOtra ? selectedRefOsi?.nroOsi : null,
+        noEmiteCertificados: isNoEmite,
       });
 
       if (!res.success) {
@@ -484,19 +501,19 @@ export default function EditarFechasModal({
               )}
             </div>
 
-            {/* Selector de Modo: Fecha Directa vs Otra OSI */}
-            <div className="grid grid-cols-2 gap-1 p-1 bg-gray-200/60 rounded-lg text-xs font-medium">
+            {/* Selector de Modo: Fecha Directa vs Otra OSI vs No emite */}
+            <div className="grid grid-cols-3 gap-1 p-1 bg-gray-200/60 rounded-lg text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setModeEmision("directo")}
-                className={`py-1.5 px-3 rounded-md transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center gap-1 ${
                   modeEmision === "directo"
                     ? "bg-white text-gray-900 font-semibold shadow-xs"
                     : "text-gray-600 hover:text-gray-900"
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" />
-                Fecha Directa
+                <span>Fecha Directa</span>
               </button>
               <button
                 type="button"
@@ -504,19 +521,46 @@ export default function EditarFechasModal({
                   setModeEmision("otra_osi");
                   if (!selectedRefOsi) setIsChangingRef(true);
                 }}
-                className={`py-1.5 px-3 rounded-md transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center gap-1 ${
                   modeEmision === "otra_osi"
                     ? "bg-white text-sky-700 font-semibold shadow-xs"
                     : "text-gray-600 hover:text-sky-700"
                 }`}
               >
                 <Link2 className="w-3.5 h-3.5 text-sky-600" />
-                Emitidos en otra OSI
+                <span>Otra OSI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModeEmision("no_emite");
+                  if (!motivo.trim()) {
+                    setMotivo("Curso / actividad sin emisión de certificados ni carnets");
+                  }
+                }}
+                className={`py-1.5 px-2 rounded-md transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                  modeEmision === "no_emite"
+                    ? "bg-white text-slate-800 font-semibold shadow-xs"
+                    : "text-gray-600 hover:text-slate-900"
+                }`}
+              >
+                <Ban className="w-3.5 h-3.5 text-slate-600" />
+                <span>No emite</span>
               </button>
             </div>
 
-            {/* MODO: OTRA OSI */}
-            {modeEmision === "otra_osi" ? (
+            {/* MODO: NO EMITE CERTIFICADOS */}
+            {modeEmision === "no_emite" ? (
+              <div className="p-3 bg-slate-100/80 border border-slate-300 rounded-xl text-xs text-slate-700 space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-slate-900">
+                  <Ban className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span>Sin emisión de certificados ni carnets</span>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  Esta OSI quedará marcada como <strong>No aplica</strong> y será excluida del cálculo de cumplimiento 72h y de las alertas de certificados pendientes.
+                </p>
+              </div>
+            ) : modeEmision === "otra_osi" ? (
               <div className="space-y-3 pt-1">
                 {selectedRefOsi && !isChangingRef ? (
                   /* Tarjeta de OSI seleccionada */
