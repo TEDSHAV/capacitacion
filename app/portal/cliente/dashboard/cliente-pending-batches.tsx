@@ -1,6 +1,14 @@
 "use client";
 
-import { Calendar, Users, MapPin, Lock, AlertCircle, FileStack } from "lucide-react";
+import { useState } from "react";
+import {
+  Calendar,
+  Users,
+  MapPin,
+  Lock,
+  ChevronDown,
+  Clock,
+} from "lucide-react";
 import type { HiddenBatchSummary } from "@/types";
 
 interface ClientePendingBatchesProps {
@@ -8,100 +16,123 @@ interface ClientePendingBatchesProps {
 }
 
 export function ClientePendingBatches({ batches }: ClientePendingBatchesProps) {
+  // Keep compact/collapsed when there are many pending batches so bottom stays clean
+  const [isOpen, setIsOpen] = useState(batches.length <= 3);
+
   const formatDate = (dateString: string | null) => {
     if (!dateString) return "N/A";
     const date = dateString.includes("T")
       ? new Date(dateString)
       : new Date(dateString + "T12:00:00");
-    return date.toLocaleDateString("es-ES");
+    return date.toLocaleDateString("es-VE", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
   };
 
   if (!batches || batches.length === 0) return null;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start gap-2">
-        <h2 className="text-xl font-semibold flex items-center gap-2 text-gray-900">
-          <FileStack className="w-5 h-5 text-amber-600" />
-          Lotes pendientes de autorización
-        </h2>
-      </div>
+    <section
+      id="servicios-pendientes"
+      className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden"
+    >
+      <button
+        type="button"
+        onClick={() => setIsOpen((v) => !v)}
+        className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors cursor-pointer text-left"
+        aria-expanded={isOpen}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200/70 text-amber-600 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Servicios pendientes de autorización
+              </h2>
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold font-mono bg-amber-50 text-amber-700 border border-amber-200/70">
+                {batches.length}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Estos lotes estarán habilitados para descarga una vez completada la autorización administrativa.
+            </p>
+          </div>
+        </div>
 
-      <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
-        <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-        <p>
-          Los documentos de los siguientes lotes están pendientes de autorización.
-          Estarán disponibles una vez que sean autorizados.
-        </p>
-      </div>
+        <ChevronDown
+          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+            isOpen ? "rotate-180" : ""
+          }`}
+        />
+      </button>
 
-      <div className="grid gap-4">
-        {batches.map((batch) => (
-          <div
-            key={batch.nro_osi}
-            className="bg-white border-2 border-amber-300 rounded-xl overflow-hidden"
-          >
-            <div className="block p-6 text-left w-full">
-              <div className="flex justify-between items-start">
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider bg-gray-100 text-gray-600 px-2 py-1 rounded">
+      {isOpen && (
+        <div className="border-t border-slate-100 divide-y divide-slate-100">
+          {batches.map((batch) => {
+            const locationText =
+              batch.sede_names.length > 0
+                ? batch.sede_names.length === 1
+                  ? `${batch.city_names[0] ? `${batch.city_names[0]} — ` : ""}${batch.sede_names[0]}`
+                  : "Múltiples sedes"
+                : batch.city_names.length === 1
+                  ? batch.city_names[0]
+                  : batch.city_names.length > 1
+                    ? "Múltiples ubicaciones"
+                    : null;
+
+            return (
+              <div
+                key={batch.nro_osi}
+                className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/30"
+              >
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold font-mono bg-slate-100 text-slate-600 px-2 py-0.5 rounded-md border border-slate-200/70">
                       OSI #{batch.nro_osi}
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-700">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200/70">
                       <Lock className="w-3 h-3" />
                       Pendiente de autorización
                     </span>
                   </div>
-                  <h3 className="text-lg font-bold text-gray-900">
+                  <h3 className="text-sm font-semibold text-slate-800">
                     {batch.course_name}
                   </h3>
-                  <div className="flex flex-wrap gap-4 text-sm text-gray-600">
-                    <div className="flex items-center gap-1.5">
-                      <Calendar className="w-4 h-4 text-gray-400" />
-                      <span>{formatDate(batch.fecha_emision)}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Users className="w-4 h-4 text-gray-400" />
-                      <span>{batch.participant_count} participantes</span>
-                    </div>
-                    {batch.sede_names.length > 0 && (
-                      <div className="flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-gray-400" />
-                        <span>
-                          {batch.sede_names.length === 1
-                            ? `${batch.city_names[0] || ""}${batch.city_names[0] ? " — " : ""}${batch.sede_names[0]}`
-                            : "Múltiples ubicaciones"}
-                        </span>
-                      </div>
-                    )}
-                    {batch.sede_names.length === 0 && batch.city_names.length === 1 && (
-                      <div className="flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-gray-400" />
-                        <span>{batch.city_names[0]}</span>
-                      </div>
-                    )}
-                    {batch.sede_names.length === 0 && batch.city_names.length > 1 && (
-                      <div className="flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-gray-400" />
-                        <span>Múltiples ubicaciones</span>
-                      </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                      {formatDate(batch.fecha_emision)}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                      <Users className="w-3.5 h-3.5 text-slate-400" />
+                      {batch.participant_count}{" "}
+                      {batch.participant_count === 1 ? "participante" : "participantes"}
+                    </span>
+                    {locationText && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                        {locationText}
+                      </span>
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <div
-                    className="inline-flex items-center justify-center rounded-md border-2 border-amber-300 p-2 text-amber-600"
-                    title="Documentos pendientes de autorización"
-                  >
-                    <Lock className="w-5 h-5" />
-                  </div>
+
+                <div
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-500 shrink-0 self-start sm:self-center"
+                  title="Documentos pendientes de autorización"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Bloqueado</span>
                 </div>
               </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }

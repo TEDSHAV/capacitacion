@@ -4,13 +4,9 @@ import { useMemo, useState } from "react";
 import {
   Activity,
   Calendar,
-  CheckCircle2,
-  CloudDownload,
   Download,
   FileSearch,
   FileText,
-  Filter,
-  Loader2,
   MapPin,
   Search,
   SunMedium,
@@ -24,7 +20,6 @@ import type {
   ClienteServiciosTecnicosFilters,
   ServicioTecnicoModulo,
 } from "@/types";
-import { cacheDocument } from "@/lib/offline/offline-documents";
 import { ClientePdfModal, type ClientePdfModalDoc } from "./cliente-pdf-modal";
 
 interface ClienteServiciosTecnicosProps {
@@ -44,43 +39,43 @@ const MODULO_CONFIG: Record<
 > = {
   iluminacion: {
     label: "Iluminación",
-    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
-    iconBg: "bg-amber-50",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200/80",
+    iconBg: "bg-amber-50 border-amber-100",
     iconText: "text-amber-600",
     Icon: SunMedium,
   },
   ruido: {
     label: "Ruido Ocupacional",
-    badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200",
-    iconBg: "bg-indigo-50",
+    badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200/80",
+    iconBg: "bg-indigo-50 border-indigo-100",
     iconText: "text-indigo-600",
     Icon: Volume2,
   },
   monoxido: {
     label: "Monóxido de Carbono (CO)",
-    badgeClass: "bg-rose-50 text-rose-800 border-rose-200",
-    iconBg: "bg-rose-50",
+    badgeClass: "bg-rose-50 text-rose-800 border-rose-200/80",
+    iconBg: "bg-rose-50 border-rose-100",
     iconText: "text-rose-600",
     Icon: Wind,
   },
   vibracion: {
     label: "Vibración Ocupacional",
-    badgeClass: "bg-cyan-50 text-cyan-800 border-cyan-200",
-    iconBg: "bg-cyan-50",
+    badgeClass: "bg-cyan-50 text-cyan-800 border-cyan-200/80",
+    iconBg: "bg-cyan-50 border-cyan-100",
     iconText: "text-cyan-600",
     Icon: Waves,
   },
   ergonomia: {
     label: "Ergonomía Ocupacional",
-    badgeClass: "bg-orange-50 text-orange-800 border-orange-200",
-    iconBg: "bg-orange-50",
-    iconText: "text-[#F5803E]",
+    badgeClass: "bg-orange-50 text-orange-800 border-orange-200/80",
+    iconBg: "bg-orange-50 border-orange-100",
+    iconText: "text-[#EA580C]",
     Icon: Activity,
   },
   otro: {
     label: "Informe Técnico",
-    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
-    iconBg: "bg-slate-100",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200/80",
+    iconBg: "bg-slate-100 border-slate-200",
     iconText: "text-slate-600",
     Icon: FileText,
   },
@@ -91,18 +86,18 @@ export function ClienteServiciosTecnicos({
   showSedeFilter = false,
 }: ClienteServiciosTecnicosProps) {
   const [filters, setFilters] = useState<ClienteServiciosTecnicosFilters>({});
-  const [offlineCachingId, setOfflineCachingId] = useState<string | null>(null);
-  const [offlineCached, setOfflineCached] = useState<Set<string>>(new Set());
   const [activePdfModal, setActivePdfModal] = useState<{
     title: string;
     subtitle?: string;
     documents: ClientePdfModalDoc[];
   } | null>(null);
 
-  const availableModulos = useMemo(() => {
-    const set = new Set<ServicioTecnicoModulo>();
-    for (const r of reports) set.add(r.modulo);
-    return Array.from(set);
+  const moduloCounts = useMemo(() => {
+    const map = new Map<ServicioTecnicoModulo, number>();
+    for (const r of reports) {
+      map.set(r.modulo, (map.get(r.modulo) || 0) + 1);
+    }
+    return Array.from(map.entries());
   }, [reports]);
 
   const availableSedes = useMemo(() => {
@@ -114,7 +109,7 @@ export function ClienteServiciosTecnicos({
     }
     return Array.from(map.entries())
       .map(([id, nombre]) => ({ id, nombre }))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
   }, [reports]);
 
   const filteredReports = useMemo(() => {
@@ -152,7 +147,11 @@ export function ClienteServiciosTecnicos({
     const date = dateStr.includes("T")
       ? new Date(dateStr)
       : new Date(dateStr + "T12:00:00");
-    return date.toLocaleDateString("es-ES");
+    return date.toLocaleDateString("es-VE", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
   };
 
   const handleOpenPdf = (report: ClienteServicioTecnicoRow) => {
@@ -179,137 +178,84 @@ export function ClienteServiciosTecnicos({
     });
   };
 
-  const handleSaveOffline = async (
-    e: React.MouseEvent,
-    report: ClienteServicioTecnicoRow,
-  ) => {
-    e.stopPropagation();
-    setOfflineCachingId(report.id);
-    const url = `/api/portal/cliente/servicios-tecnicos/${report.id}/pdf`;
-    const result = await cacheDocument(url, {
-      type: "st-report",
-      id: report.id,
-      label: `${report.titulo}${report.osi ? ` (${report.osi})` : ""}`,
-    });
-    if (result.success) {
-      setOfflineCached((prev) => new Set(prev).add(report.id));
-      window.dispatchEvent(new Event("offline-docs-changed"));
-    }
-    setOfflineCachingId(null);
-  };
-
   return (
-    <div className="space-y-6">
-      {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-orange-50 text-[#F5803E]">
-            <FileText className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="font-bold text-gray-900 text-2xl">{reports.length}</p>
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">
-              Informes Disponibles
-            </p>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-emerald-50 text-emerald-600">
-            <Activity className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="font-bold text-gray-900 text-2xl">
-              {availableModulos.length}
-            </p>
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">
-              Tipos de Evaluación
-            </p>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex items-center gap-4">
-          <div className="p-3 rounded-lg bg-blue-50 text-blue-600">
-            <MapPin className="w-6 h-6" />
-          </div>
-          <div>
-            <p className="font-bold text-gray-900 text-2xl">
-              {availableSedes.length || 1}
-            </p>
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">
-              {availableSedes.length === 1 ? "Sede Evaluada" : "Sedes Evaluadas"}
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="space-y-5">
+      {/* Light Architectural Summary + Quick Discipline Filter Chips */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-4 sm:p-5 space-y-4">
+        {/* Discipline Chips */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFilters((prev) => ({ ...prev, modulo: undefined }))}
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+              !filters.modulo
+                ? "bg-orange-50 text-[#EA580C] border-orange-200"
+                : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100"
+            }`}
+          >
+            <span>Todas las evaluaciones</span>
+            <span className="font-mono text-[11px] opacity-80">{reports.length}</span>
+          </button>
 
-      {/* Filters */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 space-y-4">
-        <div className="flex items-center gap-2 mb-2">
-          <Filter className="w-4 h-4 text-gray-400" />
-          <h3 className="text-sm font-semibold text-gray-700">
-            Filtros — Servicios Técnicos
-          </h3>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => setFilters({})}
-              className="ml-auto bg-gray-100 hover:bg-gray-200 text-gray-600 px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1 transition-colors"
-            >
-              <X className="w-3 h-3" />
-              Limpiar
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-gray-600">
-              Buscar informe / OSI / código
-            </label>
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
-              <input
-                type="text"
-                value={filters.searchTerm || ""}
-                onChange={(e) =>
+          {moduloCounts.map(([mod, count]) => {
+            const cfg = MODULO_CONFIG[mod] || MODULO_CONFIG.otro;
+            const Icon = cfg.Icon;
+            const isSelected = filters.modulo === mod;
+            return (
+              <button
+                key={mod}
+                type="button"
+                onClick={() =>
                   setFilters((prev) => ({
                     ...prev,
-                    searchTerm: e.target.value || undefined,
+                    modulo: isSelected ? undefined : mod,
                   }))
                 }
-                placeholder="Buscar..."
-                className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
-              />
-            </div>
-          </div>
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                  isSelected
+                    ? cfg.badgeClass
+                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{cfg.label}</span>
+                <span className="font-mono text-[11px] opacity-75">{count}</span>
+              </button>
+            );
+          })}
+        </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-gray-600">
-              Tipo de Evaluación
-            </label>
-            <select
-              value={filters.modulo || ""}
+        {/* Search + Sede + Date Toolbar */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
+          <div className="relative md:col-span-5">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={filters.searchTerm || ""}
               onChange={(e) =>
                 setFilters((prev) => ({
                   ...prev,
-                  modulo: (e.target.value || undefined) as
-                    | ServicioTecnicoModulo
-                    | undefined,
+                  searchTerm: e.target.value || undefined,
                 }))
               }
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 bg-white"
-            >
-              <option value="">Todas las evaluaciones</option>
-              {availableModulos.map((m) => (
-                <option key={m} value={m}>
-                  {MODULO_CONFIG[m]?.label || m}
-                </option>
-              ))}
-            </select>
+              placeholder="Buscar informe, OSI, código o sede..."
+              className="w-full h-10 pl-10 pr-8 text-sm text-slate-900 bg-slate-50/70 border border-slate-200 rounded-xl placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-500/10 transition-all"
+            />
+            {filters.searchTerm && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters((prev) => ({ ...prev, searchTerm: undefined }))
+                }
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {showSedeFilter && availableSedes.length > 0 && (
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-gray-600">Sede</label>
+            <div className="md:col-span-3">
               <select
                 value={filters.sedeId || ""}
                 onChange={(e) =>
@@ -318,7 +264,7 @@ export function ClienteServiciosTecnicos({
                     sedeId: e.target.value ? Number(e.target.value) : undefined,
                   }))
                 }
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 bg-white"
+                className="w-full h-10 px-3 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10"
               >
                 <option value="">Todas las sedes</option>
                 {availableSedes.map((s) => (
@@ -330,156 +276,150 @@ export function ClienteServiciosTecnicos({
             </div>
           )}
 
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-gray-600">
-              Fecha (desde / hasta)
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                value={filters.dateFrom || ""}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    dateFrom: e.target.value || undefined,
-                  }))
-                }
-                className="min-w-0 w-full px-2 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
-              />
-              <input
-                type="date"
-                value={filters.dateTo || ""}
-                onChange={(e) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    dateTo: e.target.value || undefined,
-                  }))
-                }
-                className="min-w-0 w-full px-2 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500"
-              />
-            </div>
+          <div
+            className={`grid grid-cols-2 gap-2 ${
+              showSedeFilter && availableSedes.length > 0
+                ? "md:col-span-4"
+                : "md:col-span-7"
+            }`}
+          >
+            <input
+              type="date"
+              value={filters.dateFrom || ""}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  dateFrom: e.target.value || undefined,
+                }))
+              }
+              aria-label="Fecha desde"
+              className="min-w-0 w-full h-10 px-3 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10"
+            />
+            <input
+              type="date"
+              value={filters.dateTo || ""}
+              onChange={(e) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  dateTo: e.target.value || undefined,
+                }))
+              }
+              aria-label="Fecha hasta"
+              className="min-w-0 w-full h-10 px-3 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-500/10"
+            />
           </div>
         </div>
+
+        {hasActiveFilters && (
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              {filteredReports.length} de {reports.length} informes
+            </span>
+            <button
+              type="button"
+              onClick={() => setFilters({})}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              Limpiar filtros
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Reports List */}
       {filteredReports.length === 0 ? (
-        <div className="bg-white border border-dashed border-gray-300 rounded-xl py-16 flex flex-col items-center justify-center">
-          <FileSearch className="w-12 h-12 text-gray-200 mb-4" />
-          <p className="text-gray-500 text-sm">
-            No se encontraron informes de Servicios Técnicos con los filtros aplicados.
+        <div className="bg-white border border-dashed border-slate-300 rounded-2xl py-14 flex flex-col items-center justify-center text-center px-4">
+          <FileSearch className="w-10 h-10 text-slate-300 mb-3" />
+          <p className="text-slate-600 text-sm font-medium">
+            No se encontraron informes técnicos con los filtros aplicados.
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          <h2 className="text-xl font-semibold flex items-center gap-2 text-gray-900">
-            <FileText className="w-5 h-5 text-[#F5803E]" />
-            Informes de Higiene Ocupacional ({filteredReports.length})
-          </h2>
+        <div className="grid gap-3">
+          {filteredReports.map((report) => {
+            const cfg = MODULO_CONFIG[report.modulo] || MODULO_CONFIG.otro;
+            const ModIcon = cfg.Icon;
+            const downloadUrl = `/api/portal/cliente/servicios-tecnicos/${report.id}/pdf?download=true`;
 
-          <div className="grid gap-4">
-            {filteredReports.map((report) => {
-              const cfg = MODULO_CONFIG[report.modulo] || MODULO_CONFIG.otro;
-              const ModIcon = cfg.Icon;
-              const downloadUrl = `/api/portal/cliente/servicios-tecnicos/${report.id}/pdf?download=true`;
-              const isCached = offlineCached.has(report.id);
-
-              return (
-                <div
-                  key={report.id}
-                  onClick={() => handleOpenPdf(report)}
-                  className="bg-white border border-gray-200 rounded-xl p-6 hover:shadow-md transition-shadow cursor-pointer"
-                >
-                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
-                    <div className="flex items-start gap-4 min-w-0 flex-1">
-                      <div
-                        className={`p-3 rounded-xl ${cfg.iconBg} ${cfg.iconText} shrink-0`}
-                      >
-                        <ModIcon className="w-6 h-6" />
-                      </div>
-                      <div className="space-y-2 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border ${cfg.badgeClass}`}
-                          >
-                            {cfg.label}
-                          </span>
-                          {report.osi && (
-                            <span className="text-xs font-bold uppercase tracking-wider bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
-                              {report.osi}
-                            </span>
-                          )}
-                          {report.codigo_evaluacion && (
-                            <span className="text-xs font-mono text-gray-500">
-                              {report.codigo_evaluacion}
-                            </span>
-                          )}
-                        </div>
-
-                        <h3 className="text-lg font-bold text-gray-900">
-                          {report.titulo}
-                        </h3>
-
-                        <div className="flex flex-wrap gap-4 text-sm text-gray-600">
-                          <div className="flex items-center gap-1.5">
-                            <Calendar className="w-4 h-4 text-gray-400" />
-                            <span>{formatDate(report.fecha_medicion)}</span>
-                          </div>
-                          {report.sede_nombre && (
-                            <div className="flex items-center gap-1.5">
-                              <MapPin className="w-4 h-4 text-gray-400" />
-                              <span>{report.sede_nombre}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
+            return (
+              <div
+                key={report.id}
+                onClick={() => handleOpenPdf(report)}
+                className="bg-white border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-orange-300 rounded-2xl p-5 sm:px-6 transition-all cursor-pointer group"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="flex items-start gap-4 min-w-0 flex-1">
                     <div
-                      className="flex flex-wrap items-center gap-2 sm:shrink-0"
-                      onClick={(e) => e.stopPropagation()}
+                      className={`w-11 h-11 rounded-xl border ${cfg.iconBg} ${cfg.iconText} flex items-center justify-center shrink-0`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleOpenPdf(report)}
-                        className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-medium rounded-md bg-orange-600 hover:bg-orange-700 text-white transition-colors"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        Ver Informe PDF
-                      </button>
-
-                      <a
-                        href={downloadUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-9 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md bg-gray-700 hover:bg-gray-800 text-white transition-colors"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Descargar
-                      </a>
-
-                      <button
-                        type="button"
-                        onClick={(e) => handleSaveOffline(e, report)}
-                        disabled={offlineCachingId === report.id}
-                        className="h-9 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-50"
-                        title="Guardar informe para acceso sin conexión"
-                      >
-                        {offlineCachingId === report.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : isCached ? (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        ) : (
-                          <CloudDownload className="w-3.5 h-3.5" />
+                      <ModIcon className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${cfg.badgeClass}`}
+                        >
+                          {cfg.label}
+                        </span>
+                        {report.osi && (
+                          <span className="text-[11px] font-semibold font-mono bg-slate-100 text-slate-700 px-2 py-0.5 rounded-lg border border-slate-200/70">
+                            {report.osi}
+                          </span>
                         )}
-                        {isCached ? "Offline" : "Guardar"}
-                      </button>
+                        {report.codigo_evaluacion && (
+                          <span className="text-xs font-mono text-slate-400">
+                            {report.codigo_evaluacion}
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="text-base font-semibold text-slate-900 tracking-tight group-hover:text-[#EA580C] transition-colors">
+                        {report.titulo}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          {formatDate(report.fecha_medicion)}
+                        </span>
+                        {report.sede_nombre && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                            {report.sede_nombre}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
+
+                  <div
+                    className="flex flex-wrap items-center gap-2 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPdf(report)}
+                      className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold rounded-xl bg-orange-50 hover:bg-orange-100 text-[#EA580C] border border-orange-200/70 transition-colors flex-1 sm:flex-initial cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Ver Informe PDF</span>
+                    </button>
+
+                    <a
+                      href={downloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-colors flex-1 sm:flex-initial"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Descargar</span>
+                    </a>
+                  </div>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

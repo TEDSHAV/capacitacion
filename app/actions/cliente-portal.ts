@@ -30,6 +30,11 @@ import type {
   ClienteServicioTecnicoRow,
   ClienteServiciosTecnicosFilters,
   ServicioTecnicoModulo,
+  ClienteExpirationSummary,
+  ClienteExpirationGroup,
+  ClienteExpirationTimelinePoint,
+  ClientePortalQueryResult,
+  ExpirationBucket,
 } from "@/types";
 
 // ─── Auth Helpers ───
@@ -370,8 +375,19 @@ export async function getClienteCertificates(
 
   // When filtering by OSI number, query directly since the RPC doesn't support nro_osi
   if (filters.nroOsi) {
+    if (!visibleOsiIds.has(filters.nroOsi)) {
+      return { data: [], totalCount: 0 };
+    }
+
     const from = (page - 1) * itemsPerPage;
     const to = from + itemsPerPage - 1;
+
+    // If the user searched by this exact OSI number (e.g. "1234" or "OSI 1234"),
+    // don't filter out participants when expanding that OSI.
+    const rawSearch = (filters.searchTerm || "").trim();
+    const osiSearchMatch = rawSearch.match(/^(?:osi[\s#-]*)?(\d+)$/i);
+    const isExactOsiSearch =
+      osiSearchMatch != null && parseInt(osiSearchMatch[1], 10) === filters.nroOsi;
 
     let query = supabase
       .from("certificados")
@@ -388,16 +404,14 @@ export async function getClienteCertificates(
       .eq("is_active", true)
       .eq("nro_osi", filters.nroOsi);
 
-    // Only include OSIs visible to the cliente portal
-    if (visibleArr.length > 0) query = query.in("nro_osi", visibleArr);
-
     if (sessionSedeIds && sessionSedeIds.length > 0) query = query.in("id_sede", sessionSedeIds);
     else if (sessionCityId) query = query.eq("id_ciudad", sessionCityId);
     if (filters.sedeId) query = query.eq("id_sede", filters.sedeId);
+    if (filters.cityId) query = query.eq("id_ciudad", filters.cityId);
 
-    if (filters.searchTerm) {
+    if (rawSearch && !isExactOsiSearch) {
       query = query.or(
-        `nombre.ilike.%${filters.searchTerm}%,cedula.ilike.%${filters.searchTerm}%`,
+        `nombre.ilike.%${rawSearch}%,cedula.ilike.%${rawSearch}%`,
         { referencedTable: "participantes_certificados" },
       );
     }
@@ -416,14 +430,29 @@ export async function getClienteCertificates(
       return { error: error.message };
     }
 
-    const rows: ClienteCertificateRow[] = (data || []).map((row: Record<string, unknown>) => {
+    const certIds = (data || []).map((r: Record<string, unknown>) => r.id as number).filter(Boolean);
+    const carnetByCertId = new Map<number, number>();
+    if (certIds.length > 0) {
+      const { data: carnetRows } = await supabase
+        .from("carnets")
+        .select("id, id_certificado")
+        .eq("id_empresa", empresaId)
+        .eq("is_active", true)
+        .in("id_certificado", certIds);
+      for (const c of carnetRows || []) {
+        if (c.id_certificado != null && !carnetByCertId.has(c.id_certificado)) {
+          carnetByCertId.set(c.id_certificado, c.id);
+        }
+      }
+    }
+
+    let rows: ClienteCertificateRow[] = (data || []).map((row: Record<string, unknown>) => {
       const participant = row.participantes_certificados as Record<string, string>;
       const course = row.catalogo_servicios as Record<string, unknown> | null;
       const state = row.cat_estados_venezuela as Record<string, unknown> | null;
       const city = row.cat_ciudades as Record<string, unknown> | null;
       const company = row.empresas as Record<string, string>;
 
-      // Fallback: extract course name from snapshot if catalogo_servicios is null
       let courseNombre = (course?.nombre as string) || "";
       if (!courseNombre && row.snapshot_contenido) {
         try {
@@ -436,17 +465,21 @@ export async function getClienteCertificates(
         }
       }
 
+      const certId = row.id as number;
+      const carnetId = carnetByCertId.get(certId) ?? null;
+
       return {
-        id: row.id as number,
+        id: certId,
         uuid: (row.uuid as string) || undefined,
         participant_nombre: participant?.nombre || "",
         participant_cedula: participant?.cedula || "",
         participant_nacionalidad: participant?.nacionalidad || "V",
         course_nombre: courseNombre,
         course_id: (course?.id as number) || 0,
-        course_emite_carnet: (course?.emite_carnet as boolean) || false,
+        course_emite_carnet: (course?.emite_carnet as boolean) || carnetId != null,
         fecha_emision: (row.fecha_emision as string) || "",
-        fecha_vencimiento: (row.fecha_vencimiento as string) || "",
+        // Keep fecha_vencimiento empty in client portal participant rows
+        fecha_vencimiento: "",
         is_active: (row.is_active as boolean) || false,
         nro_osi: (row.nro_osi as number) || 0,
         state_nombre_estado: (state?.nombre_estado as string) || "",
@@ -455,10 +488,15 @@ export async function getClienteCertificates(
         company_razon_social: (company?.razon_social as string) || "",
         calificacion: (row.calificacion as number) || 0,
         total_count: count || 0,
+        carnet_id: carnetId,
       };
     });
 
-    return { data: rows, totalCount: count || 0 };
+    if (filters.type === "carnets") {
+      rows = rows.filter((r) => r.carnet_id != null);
+    }
+
+    return { data: rows, totalCount: filters.type === "carnets" ? rows.length : count || 0 };
   }
 
   // When multiple sedes are assigned and no specific sede filter is selected,
@@ -1163,139 +1201,93 @@ export async function getClienteBatchesFiltered(
 export async function getClienteFilterOptions(
   empresaId: number,
 ): Promise<{ data?: ClienteFilterOptions; error?: string }> {
-  if (!(await verifyClienteEmpresa(empresaId))) {
+  const session = await getClienteSession();
+  if (!session || session.empresa_id !== empresaId) {
     return { error: "No autorizado" };
   }
-  const sessionCityId = await getSessionCityId();
-  const sessionSedeIds = await getSessionSedeIds();
+  const sessionCityId = session.id_ciudad ?? null;
+  const sessionSedeIds = session.id_sede ?? null;
   const supabase = await createClient();
   const visibleOsiIds = await getVisibleOsiIds();
-  const visibleArr = [...visibleOsiIds];
-  if (visibleArr.length === 0) return { data: { courses: [], states: [], cities: [], sedes: [] } };
-
-  // Get distinct courses for this company's certificates
-  let certDataQuery = supabase
-    .from("certificados")
-    .select(`id_curso, catalogo_servicios!inner(id, nombre)`)
-    .eq("id_empresa", empresaId)
-    .eq("is_active", true)
-    .not("id_curso", "is", null);
-  if (visibleArr.length > 0) certDataQuery = certDataQuery.in("nro_osi", visibleArr);
-  if (sessionSedeIds && sessionSedeIds.length > 0) certDataQuery = certDataQuery.in("id_sede", sessionSedeIds);
-  else if (sessionCityId) certDataQuery = certDataQuery.eq("id_ciudad", sessionCityId);
-  const { data: certData, error: certError } = await certDataQuery;
-
-  if (certError) {
-    console.error("Error fetching course options:", certError);
+  if (visibleOsiIds.size === 0) {
+    return { data: { courses: [], states: [], cities: [], sedes: [] } };
   }
+
+  // Single paginated pass over this company's active certificates to build
+  // courses, cities, and sedes options (replaces 3 sequential queries and
+  // avoids PostgREST's 1000-row cap and long .in() URLs).
+  const certRows = await fetchAllPages<Record<string, unknown>>((from, to) => {
+    let q = supabase
+      .from("certificados")
+      .select(
+        `nro_osi, id_curso, id_ciudad, id_sede,
+         catalogo_servicios!left(id, nombre),
+         cat_ciudades!left(id, nombre_ciudad),
+         empresa_sedes!left(id, nombre_sede)`,
+      )
+      .eq("id_empresa", empresaId)
+      .eq("is_active", true)
+      .not("nro_osi", "is", null);
+
+    if (sessionSedeIds && sessionSedeIds.length > 0) q = q.in("id_sede", sessionSedeIds);
+    else if (sessionCityId) q = q.eq("id_ciudad", sessionCityId);
+
+    return q.range(from, to);
+  });
 
   const courseMap = new Map<number, string>();
-  if (certData) {
-    for (const row of certData) {
-      const courseInfo = row.catalogo_servicios as unknown as {
-        id: number;
-        nombre: string;
-      };
-      if (courseInfo && !courseMap.has(courseInfo.id)) {
-        courseMap.set(courseInfo.id, courseInfo.nombre);
-      }
-    }
-  }
-
-  // States are no longer exposed in the client portal UI
-  // Get distinct cities for this company's certificates
-  let cityDataQuery = supabase
-    .from("certificados")
-    .select(`id_ciudad, cat_ciudades!inner(id, nombre_ciudad)`)
-    .eq("id_empresa", empresaId)
-    .eq("is_active", true)
-    .not("id_ciudad", "is", null);
-  if (visibleArr.length > 0) cityDataQuery = cityDataQuery.in("nro_osi", visibleArr);
-  if (sessionSedeIds && sessionSedeIds.length > 0) cityDataQuery = cityDataQuery.in("id_sede", sessionSedeIds);
-  else if (sessionCityId) cityDataQuery = cityDataQuery.eq("id_ciudad", sessionCityId);
-  const { data: cityData, error: cityError } = await cityDataQuery;
-
-  if (cityError) {
-    console.error("Error fetching city options:", cityError);
-  }
-
   const cityMap = new Map<number, string>();
-  if (cityData) {
-    for (const row of cityData) {
-      const cityInfo = row.cat_ciudades as unknown as {
-        id: number;
-        nombre_ciudad: string;
-      };
-      if (cityInfo && !cityMap.has(cityInfo.id)) {
-        cityMap.set(cityInfo.id, cityInfo.nombre_ciudad);
-      }
+  const sedeMap = new Map<number, string>();
+
+  for (const row of certRows) {
+    const nroOsi = row.nro_osi as number | null;
+    if (nroOsi == null || !visibleOsiIds.has(nroOsi)) continue;
+
+    const courseInfo = row.catalogo_servicios as { id: number; nombre: string } | null;
+    if (courseInfo?.id && courseInfo.nombre && !courseMap.has(courseInfo.id)) {
+      courseMap.set(courseInfo.id, courseInfo.nombre);
+    }
+
+    const cityInfo = row.cat_ciudades as { id: number; nombre_ciudad: string } | null;
+    if (cityInfo?.id && cityInfo.nombre_ciudad && !cityMap.has(cityInfo.id)) {
+      cityMap.set(cityInfo.id, cityInfo.nombre_ciudad);
+    }
+
+    const sedeInfo = row.empresa_sedes as { id: number; nombre_sede: string } | null;
+    if (sedeInfo?.id && sedeInfo.nombre_sede && !sedeMap.has(sedeInfo.id)) {
+      sedeMap.set(sedeInfo.id, sedeInfo.nombre_sede);
     }
   }
 
-  // Get distinct sedes for this company's certificates
-  const sedeMap = new Map<number, string>();
+  // Multi-sede client: ensure all assigned active sedes appear in the dropdown
   if (sessionSedeIds && sessionSedeIds.length > 1) {
-    // Multi-sede client: fetch names for their assigned sedes
-    const { data: sedeData, error: sedeError } = await supabase
+    const { data: assignedSedes } = await supabase
       .from("empresa_sedes")
       .select("id, nombre_sede")
       .in("id", sessionSedeIds)
       .eq("esta_activo", true)
       .order("nombre_sede", { ascending: true });
 
-    if (sedeError) {
-      console.error("Error fetching sede options:", sedeError);
-    }
-
-    if (sedeData) {
-      for (const row of sedeData) {
-        sedeMap.set(row.id, row.nombre_sede);
-      }
-    }
-  } else if (!sessionSedeIds || sessionSedeIds.length === 0) {
-    // No sedes assigned: fetch all sedes for this company
-    let sedeDataQuery = supabase
-      .from("certificados")
-      .select(`id_sede, empresa_sedes!inner(id, nombre_sede)`)
-      .eq("id_empresa", empresaId)
-      .eq("is_active", true)
-      .not("id_sede", "is", null);
-    if (visibleArr.length > 0) sedeDataQuery = sedeDataQuery.in("nro_osi", visibleArr);
-    if (sessionCityId) sedeDataQuery = sedeDataQuery.eq("id_ciudad", sessionCityId);
-    const { data: sedeData, error: sedeError } = await sedeDataQuery;
-
-    if (sedeError) {
-      console.error("Error fetching sede options:", sedeError);
-    }
-
-    if (sedeData) {
-      for (const row of sedeData) {
-        const sedeInfo = row.empresa_sedes as unknown as {
-          id: number;
-          nombre_sede: string;
-        };
-        if (sedeInfo && !sedeMap.has(sedeInfo.id)) {
-          sedeMap.set(sedeInfo.id, sedeInfo.nombre_sede);
-        }
-      }
+    for (const s of assignedSedes || []) {
+      sedeMap.set(s.id, s.nombre_sede);
     }
   }
 
   return {
     data: {
-      courses: Array.from(courseMap.entries()).map(([id, nombre]) => ({
-        id,
-        nombre,
-      })),
+      courses: Array.from(courseMap.entries())
+        .map(([id, nombre]) => ({ id, nombre }))
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, "es")),
       states: [],
-      cities: sessionSedeIds && sessionSedeIds.length > 0 ? [] : Array.from(cityMap.entries()).map(([id, nombre_ciudad]) => ({
-        id,
-        nombre_ciudad,
-      })),
-      sedes: Array.from(sedeMap.entries()).map(([id, nombre_sede]) => ({
-        id,
-        nombre_sede,
-      })),
+      cities:
+        sessionSedeIds && sessionSedeIds.length > 0
+          ? []
+          : Array.from(cityMap.entries())
+              .map(([id, nombre_ciudad]) => ({ id, nombre_ciudad }))
+              .sort((a, b) => a.nombre_ciudad.localeCompare(b.nombre_ciudad, "es")),
+      sedes: Array.from(sedeMap.entries())
+        .map(([id, nombre_sede]) => ({ id, nombre_sede }))
+        .sort((a, b) => a.nombre_sede.localeCompare(b.nombre_sede, "es")),
     },
   };
 }
@@ -1470,76 +1462,55 @@ export async function removeEmpresaLogoAction(
 export async function getClienteHiddenBatches(
   empresaId: number,
 ): Promise<{ data?: HiddenBatchSummary[]; totalCount?: number; error?: string }> {
-  if (!(await verifyClienteEmpresa(empresaId))) {
+  const session = await getClienteSession();
+  if (!session || session.empresa_id !== empresaId) {
     return { error: "No autorizado" };
   }
   const visibleOsiIds = await getVisibleOsiIds();
-  const visibleArr = [...visibleOsiIds];
-  const sessionCityId = await getSessionCityId();
-  const sessionSedeIds = await getSessionSedeIds();
+  const sessionCityId = session.id_ciudad ?? null;
+  const sessionSedeIds = session.id_sede ?? null;
   const supabase = await createClient();
 
-  let query = supabase
-    .from("certificados")
-    .select(
-      `id, nro_osi, fecha_emision, id_curso, snapshot_contenido, id_ciudad, id_sede,
-       catalogo_servicios!left(nombre),
-       cat_ciudades!left(id, nombre_ciudad),
-       empresa_sedes!left(id, nombre_sede)`,
-    )
-    .eq("id_empresa", empresaId)
-    .eq("is_active", true)
-    .not("nro_osi", "is", null);
+  const data = await fetchAllPages<Record<string, unknown>>((from, to) => {
+    let query = supabase
+      .from("certificados")
+      .select(
+        `id, nro_osi, fecha_emision, id_curso, snapshot_contenido, id_ciudad, id_sede,
+         catalogo_servicios!left(nombre),
+         cat_ciudades!left(id, nombre_ciudad),
+         empresa_sedes!left(id, nombre_sede)`,
+      )
+      .eq("id_empresa", empresaId)
+      .eq("is_active", true)
+      .not("nro_osi", "is", null);
 
-  // Show batches that are NOT visible (hidden). When visibleOsiIds is empty,
-  // all OSIs are hidden, so no filter is needed (show all as pending).
-  if (visibleArr.length > 0) {
-    query = query.not("nro_osi", "in", `(${visibleArr.join(",")})`);
-  }
+    if (sessionSedeIds && sessionSedeIds.length > 0) query = query.in("id_sede", sessionSedeIds);
+    else if (sessionCityId) query = query.eq("id_ciudad", sessionCityId);
 
-  if (sessionSedeIds && sessionSedeIds.length > 0) query = query.in("id_sede", sessionSedeIds);
-  else if (sessionCityId) query = query.eq("id_ciudad", sessionCityId);
+    return query.order("fecha_emision", { ascending: false }).range(from, to);
+  });
 
-  query = query.order("fecha_emision", { ascending: false }).limit(10000);
-
-  const { data, error } = await query;
-
-  if (error) {
-    console.error("Error fetching cliente hidden batches:", error);
-    return { error: error.message };
-  }
-
-  if (!data || data.length === 0) {
+  if (data.length === 0) {
     return { data: [], totalCount: 0 };
   }
 
-  // Group by nro_osi (no certificate_ids leaked)
+  // Group hidden OSIs by nro_osi (no certificate_ids leaked)
   const batchMap = new Map<number, HiddenBatchSummary>();
 
   for (const row of data) {
     const nroOsi = row.nro_osi as number;
-    if (!nroOsi) continue;
+    if (!nroOsi || visibleOsiIds.has(nroOsi)) continue;
 
     const cityInfo = row.cat_ciudades as unknown as { nombre_ciudad: string } | null;
     const sedeInfo = row.empresa_sedes as unknown as { nombre_sede: string } | null;
 
     if (!batchMap.has(nroOsi)) {
-      const courseInfo = row.catalogo_servicios as unknown as { nombre: string };
-      let courseNombre = courseInfo?.nombre || "";
-      if (!courseNombre && row.snapshot_contenido) {
-        try {
-          const snapshot = typeof row.snapshot_contenido === "string"
-            ? JSON.parse(row.snapshot_contenido)
-            : row.snapshot_contenido;
-          courseNombre = snapshot?.certificado_detalles?.title || snapshot?.curso?.name || "N/A";
-        } catch {
-          // ignore parse errors
-        }
-      }
+      const courseInfo = row.catalogo_servicios as unknown as { nombre: string } | null;
+      const courseNombre = extractCourseName(courseInfo?.nombre, row.snapshot_contenido);
       batchMap.set(nroOsi, {
         nro_osi: nroOsi,
         course_name: courseNombre || "N/A",
-        fecha_emision: row.fecha_emision || "",
+        fecha_emision: (row.fecha_emision as string) || "",
         participant_count: 0,
         city_names: [],
         sede_names: [],
@@ -2000,4 +1971,593 @@ export async function getClienteServiciosTecnicos(
     console.warn("[getClienteServiciosTecnicos] Non-fatal error:", err);
     return { data: [] };
   }
+}
+
+// ─── Shared Pagination & Parsing Helpers ───
+
+async function fetchAllPages<T>(
+  buildPageQuery: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: unknown[] | null; error: { message?: string } | null }>,
+  pageSize = 1000,
+): Promise<T[]> {
+  const results: T[] = [];
+  let offset = 0;
+  while (true) {
+    const { data, error } = await buildPageQuery(offset, offset + pageSize - 1);
+    if (error) {
+      console.error("[cliente-portal] Paginated query error:", error.message || error);
+      break;
+    }
+    if (!data || data.length === 0) break;
+    results.push(...(data as T[]));
+    if (data.length < pageSize) break;
+    offset += pageSize;
+  }
+  return results;
+}
+
+function extractCourseName(
+  catalogName: string | null | undefined,
+  snapshotContenido: unknown,
+): string {
+  if (catalogName && catalogName.trim()) return catalogName.trim();
+  if (snapshotContenido) {
+    try {
+      const snapshot =
+        typeof snapshotContenido === "string"
+          ? JSON.parse(snapshotContenido)
+          : snapshotContenido;
+      const candidate =
+        snapshot?.certificado_detalles?.title || snapshot?.curso?.name || "";
+      if (typeof candidate === "string" && candidate.trim()) {
+        return candidate.trim();
+      }
+    } catch {
+      // ignore malformed snapshot JSON
+    }
+  }
+  return "Curso sin nombre";
+}
+
+function getCaracasTodayYmd(): string {
+  // Venezuela is fixed UTC-4 (no daylight saving time)
+  const caracasMs = Date.now() - 4 * 60 * 60 * 1000;
+  return new Date(caracasMs).toISOString().slice(0, 10);
+}
+
+function ymdToUtcMs(ymd: string): number {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return Date.UTC(y, (m || 1) - 1, d || 1);
+}
+
+function addDaysYmd(ymd: string, days: number): string {
+  const ms = ymdToUtcMs(ymd) + days * 24 * 60 * 60 * 1000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+const SHORT_MONTHS_ES = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+];
+
+function formatMonthLabelEs(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split("-");
+  const mIdx = parseInt(mStr || "1", 10) - 1;
+  return `${SHORT_MONTHS_ES[mIdx] || mStr} ${yStr}`;
+}
+
+// ─── Consolidated High-Performance Portal Query (Metrics + Batches in 1 RTT) ───
+
+export async function getClientePortalQuery(
+  empresaId: number,
+  filters: ClienteCertificateFilters,
+  page: number = 1,
+  itemsPerPage: number = 10,
+): Promise<{ data?: ClientePortalQueryResult; error?: string }> {
+  const session = await getClienteSession();
+  if (!session || session.empresa_id !== empresaId) {
+    return { error: "No autorizado" };
+  }
+
+  const sessionCityId = session.id_ciudad ?? null;
+  const sessionSedeIds = session.id_sede ?? null;
+  const supabase = await createClient();
+  const visibleOsiIds = await getVisibleOsiIds();
+
+  const emptyResult: ClientePortalQueryResult = {
+    metrics: {
+      totalCertificates: 0,
+      totalCarnets: 0,
+      totalParticipants: 0,
+      courseWithMostParticipants: null,
+      certificatesByCourse: [],
+    },
+    batches: [],
+    totalCount: 0,
+  };
+
+  if (visibleOsiIds.size === 0) {
+    return { data: emptyResult };
+  }
+
+  const rawSearch = (filters.searchTerm || "").trim();
+  const osiSearchMatch = rawSearch.match(/^(?:osi[\s#-]*)?(\d+)$/i);
+  const searchedOsiNumber = osiSearchMatch ? parseInt(osiSearchMatch[1], 10) : null;
+
+  const certSelectBase = `id, nro_osi, fecha_emision, id_curso, id_participante, id_ciudad, id_sede, snapshot_contenido,
+    catalogo_servicios!left(id, nombre, emite_carnet),
+    cat_ciudades!left(id, nombre_ciudad),
+    empresa_sedes!left(id, nombre_sede)`;
+
+  const applyCommonCertFilters = <Q extends {
+    eq: (col: string, val: unknown) => Q;
+    in: (col: string, vals: unknown[]) => Q;
+    gte: (col: string, val: unknown) => Q;
+    lte: (col: string, val: unknown) => Q;
+    not: (col: string, op: string, val: unknown) => Q;
+  }>(q: Q): Q => {
+    let query = q
+      .eq("id_empresa", empresaId)
+      .eq("is_active", true)
+      .not("nro_osi", "is", null);
+
+    if (sessionSedeIds && sessionSedeIds.length > 0) {
+      query = query.in("id_sede", sessionSedeIds);
+    } else if (sessionCityId) {
+      query = query.eq("id_ciudad", sessionCityId);
+    }
+    if (filters.sedeId) query = query.eq("id_sede", filters.sedeId);
+    if (filters.cityId) query = query.eq("id_ciudad", filters.cityId);
+    if (filters.courseId) query = query.eq("id_curso", filters.courseId);
+    if (filters.stateId) query = query.eq("id_estado", filters.stateId);
+    if (filters.dateFrom) query = query.gte("fecha_emision", filters.dateFrom);
+    if (filters.dateTo) query = query.lte("fecha_emision", filters.dateTo);
+    return query;
+  };
+
+  // Run certificate query (+ optional OSI-number match) and carnets query in parallel
+  const fetchParticipantCerts = () =>
+    fetchAllPages<Record<string, unknown>>((from, to) => {
+      let q = supabase
+        .from("certificados")
+        .select(
+          rawSearch
+            ? `${certSelectBase}, participantes_certificados!inner(nombre, cedula)`
+            : certSelectBase,
+        );
+      q = applyCommonCertFilters(q);
+      if (rawSearch) {
+        q = q.or(
+          `nombre.ilike.%${rawSearch}%,cedula.ilike.%${rawSearch}%`,
+          { referencedTable: "participantes_certificados" },
+        );
+      }
+      return q.order("fecha_emision", { ascending: false }).range(from, to);
+    });
+
+  const fetchOsiNumberCerts = () =>
+    searchedOsiNumber != null && visibleOsiIds.has(searchedOsiNumber)
+      ? fetchAllPages<Record<string, unknown>>((from, to) => {
+          let q = supabase.from("certificados").select(certSelectBase);
+          q = applyCommonCertFilters(q).eq("nro_osi", searchedOsiNumber);
+          return q.order("fecha_emision", { ascending: false }).range(from, to);
+        })
+      : Promise.resolve([] as Record<string, unknown>[]);
+
+  const fetchActiveCarnets = () =>
+    fetchAllPages<Record<string, unknown>>((from, to) => {
+      let q = supabase
+        .from("carnets")
+        .select("id, id_certificado, certificados!inner(nro_osi, id_ciudad, id_sede, id_curso, fecha_emision)")
+        .eq("id_empresa", empresaId)
+        .eq("is_active", true);
+
+      if (sessionSedeIds && sessionSedeIds.length > 0) {
+        q = q.in("certificados.id_sede", sessionSedeIds);
+      } else if (sessionCityId) {
+        q = q.eq("certificados.id_ciudad", sessionCityId);
+      }
+      if (filters.sedeId) q = q.eq("certificados.id_sede", filters.sedeId);
+      if (filters.cityId) q = q.eq("certificados.id_ciudad", filters.cityId);
+      if (filters.courseId) q = q.eq("certificados.id_curso", filters.courseId);
+      if (filters.dateFrom) q = q.gte("certificados.fecha_emision", filters.dateFrom);
+      if (filters.dateTo) q = q.lte("certificados.fecha_emision", filters.dateTo);
+
+      return q.range(from, to);
+    });
+
+  const [participantCertRows, osiCertRows, carnetRows] = await Promise.all([
+    fetchParticipantCerts(),
+    fetchOsiNumberCerts(),
+    fetchActiveCarnets(),
+  ]);
+
+  // Union certificate rows (deduped by id) & restrict to visible OSIs
+  const certRowMap = new Map<number, Record<string, unknown>>();
+  for (const row of [...participantCertRows, ...osiCertRows]) {
+    const id = row.id as number;
+    const nroOsi = row.nro_osi as number | null;
+    if (!id || nroOsi == null || !visibleOsiIds.has(nroOsi)) continue;
+    if (!certRowMap.has(id)) certRowMap.set(id, row);
+  }
+
+  // Index active carnets by id_certificado (restricted to visible OSIs)
+  const carnetCountByCertId = new Map<number, number>();
+  let standaloneCarnetCount = 0;
+  for (const c of carnetRows) {
+    const certRel = c.certificados as unknown as { nro_osi?: number | null } | null;
+    const nroOsi = certRel?.nro_osi ?? null;
+    if (nroOsi == null || !visibleOsiIds.has(nroOsi)) continue;
+    const certId = c.id_certificado as number | null;
+    if (certId != null) {
+      carnetCountByCertId.set(certId, (carnetCountByCertId.get(certId) || 0) + 1);
+    } else if (!rawSearch) {
+      standaloneCarnetCount++;
+    }
+  }
+
+  // Apply type filter ("all" | "certificates" | "carnets")
+  let workingRows = Array.from(certRowMap.values());
+  if (filters.type === "carnets") {
+    workingRows = workingRows.filter((r) => carnetCountByCertId.has(r.id as number));
+  }
+
+  if (workingRows.length === 0) {
+    return { data: emptyResult };
+  }
+
+  // Single pass to compute exact metrics AND group batches by nro_osi
+  const uniqueParticipants = new Set<number>();
+  const courseMap = new Map<number, { name: string; count: number }>();
+  const batchMap = new Map<number, ClienteBatchSummary>();
+  let totalCarnetsMatched = 0;
+
+  for (const row of workingRows) {
+    const certId = row.id as number;
+    const nroOsi = row.nro_osi as number;
+    const pid = row.id_participante as number | null;
+    if (pid != null) uniqueParticipants.add(pid);
+
+    const certCarnets = carnetCountByCertId.get(certId) || 0;
+    totalCarnetsMatched += certCarnets;
+
+    const courseInfo = row.catalogo_servicios as unknown as {
+      id: number;
+      nombre: string;
+      emite_carnet?: boolean;
+    } | null;
+    const courseName = extractCourseName(courseInfo?.nombre, row.snapshot_contenido);
+    const courseKey = courseInfo?.id || (row.id_curso as number) || 0;
+    if (courseKey) {
+      const existingCourse = courseMap.get(courseKey);
+      if (existingCourse) {
+        existingCourse.count++;
+      } else {
+        courseMap.set(courseKey, { name: courseName, count: 1 });
+      }
+    }
+
+    const cityInfo = row.cat_ciudades as unknown as { nombre_ciudad: string } | null;
+    const sedeInfo = row.empresa_sedes as unknown as { nombre_sede: string } | null;
+
+    if (!batchMap.has(nroOsi)) {
+      batchMap.set(nroOsi, {
+        nro_osi: nroOsi,
+        course_name: courseName,
+        fecha_emision: (row.fecha_emision as string) || "",
+        participant_count: 0,
+        certificate_ids: [],
+        city_names: [],
+        sede_names: [],
+        carnet_count: 0,
+        has_carnets: false,
+      });
+    }
+
+    const batch = batchMap.get(nroOsi)!;
+    batch.participant_count++;
+    batch.certificate_ids.push(certId);
+    batch.carnet_count = (batch.carnet_count || 0) + certCarnets;
+    if (certCarnets > 0 || courseInfo?.emite_carnet) {
+      batch.has_carnets = true;
+    }
+    if (
+      row.fecha_emision &&
+      (!batch.fecha_emision || (row.fecha_emision as string) > batch.fecha_emision)
+    ) {
+      batch.fecha_emision = row.fecha_emision as string;
+    }
+    if (cityInfo?.nombre_ciudad && !batch.city_names.includes(cityInfo.nombre_ciudad)) {
+      batch.city_names.push(cityInfo.nombre_ciudad);
+    }
+    if (sedeInfo?.nombre_sede && !batch.sede_names.includes(sedeInfo.nombre_sede)) {
+      batch.sede_names.push(sedeInfo.nombre_sede);
+    }
+  }
+
+  const certificatesByCourse = Array.from(courseMap.entries())
+    .map(([courseId, info]) => ({
+      courseId,
+      courseName: info.name,
+      count: info.count,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const courseWithMostParticipants = certificatesByCourse[0] || null;
+
+  const allBatches = Array.from(batchMap.values()).sort(
+    (a, b) =>
+      new Date(b.fecha_emision || 0).getTime() -
+      new Date(a.fecha_emision || 0).getTime(),
+  );
+
+  const totalCount = allBatches.length;
+  const safePage = Math.max(1, page);
+  const from = (safePage - 1) * itemsPerPage;
+  const paginatedBatches = allBatches.slice(from, from + itemsPerPage);
+
+  return {
+    data: {
+      metrics: {
+        totalCertificates: workingRows.length,
+        totalCarnets: totalCarnetsMatched + standaloneCarnetCount,
+        totalParticipants: uniqueParticipants.size,
+        courseWithMostParticipants,
+        certificatesByCourse: certificatesByCourse.slice(0, 6),
+      },
+      batches: paginatedBatches,
+      totalCount,
+    },
+  };
+}
+
+// ─── Anonymized Renewal / Expiration Radar (Zero Participant PII) ───
+
+export async function getClienteUpcomingExpirations(
+  empresaId: number,
+): Promise<{ data?: ClienteExpirationSummary; error?: string }> {
+  const session = await getClienteSession();
+  if (!session || session.empresa_id !== empresaId) {
+    return { error: "No autorizado" };
+  }
+
+  const todayYmd = getCaracasTodayYmd();
+  const todayMs = ymdToUtcMs(todayYmd);
+  const windowStartYmd = addDaysYmd(todayYmd, -90);
+  const timelineEndYmd = addDaysYmd(todayYmd, 185);
+
+  // Prepare 6-month lookahead timeline skeleton (current month + next 5 months)
+  const [curYear, curMonth] = todayYmd.split("-").map(Number);
+  const timelineMap = new Map<string, ClienteExpirationTimelinePoint>();
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(Date.UTC(curYear, curMonth - 1 + i, 1));
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    timelineMap.set(key, {
+      monthKey: key,
+      monthLabel: formatMonthLabelEs(key),
+      certificados: 0,
+      carnets: 0,
+    });
+  }
+
+  const emptySummary: ClienteExpirationSummary = {
+    expiredRecent: { certs: 0, carnets: 0 },
+    urgent30: { certs: 0, carnets: 0 },
+    soon60: { certs: 0, carnets: 0 },
+    upcoming90: { certs: 0, carnets: 0 },
+    totalAttentionCerts: 0,
+    totalAttentionCarnets: 0,
+    groups: [],
+    monthlyTimeline: Array.from(timelineMap.values()),
+  };
+
+  const visibleOsiIds = await getVisibleOsiIds();
+  if (visibleOsiIds.size === 0) {
+    return { data: emptySummary };
+  }
+
+  const sessionCityId = session.id_ciudad ?? null;
+  const sessionSedeIds = session.id_sede ?? null;
+  const supabase = await createClient();
+
+  // Fetch certificates and carnets in parallel — deliberately selecting ZERO
+  // participant columns (no name, no cédula, no id_participante).
+  const [certRows, carnetRows] = await Promise.all([
+    fetchAllPages<Record<string, unknown>>((from, to) => {
+      let q = supabase
+        .from("certificados")
+        .select(
+          `nro_osi, fecha_vencimiento, snapshot_contenido,
+           catalogo_servicios!left(nombre),
+           empresa_sedes!left(nombre_sede)`,
+        )
+        .eq("id_empresa", empresaId)
+        .eq("is_active", true)
+        .not("nro_osi", "is", null)
+        .not("fecha_vencimiento", "is", null)
+        .gte("fecha_vencimiento", windowStartYmd)
+        .lte("fecha_vencimiento", timelineEndYmd);
+
+      if (sessionSedeIds && sessionSedeIds.length > 0) q = q.in("id_sede", sessionSedeIds);
+      else if (sessionCityId) q = q.eq("id_ciudad", sessionCityId);
+
+      return q.range(from, to);
+    }),
+    fetchAllPages<Record<string, unknown>>((from, to) => {
+      let q = supabase
+        .from("carnets")
+        .select(
+          `fecha_vencimiento, titulo_curso,
+           certificados!inner(nro_osi, id_ciudad, id_sede, snapshot_contenido, catalogo_servicios!left(nombre), empresa_sedes!left(nombre_sede))`,
+        )
+        .eq("id_empresa", empresaId)
+        .eq("is_active", true)
+        .not("fecha_vencimiento", "is", null)
+        .gte("fecha_vencimiento", windowStartYmd)
+        .lte("fecha_vencimiento", timelineEndYmd);
+
+      if (sessionSedeIds && sessionSedeIds.length > 0) {
+        q = q.in("certificados.id_sede", sessionSedeIds);
+      } else if (sessionCityId) {
+        q = q.eq("certificados.id_ciudad", sessionCityId);
+      }
+
+      return q.range(from, to);
+    }),
+  ]);
+
+  const groupMap = new Map<string, ClienteExpirationGroup>();
+  const summary = {
+    expiredRecent: { certs: 0, carnets: 0 },
+    urgent30: { certs: 0, carnets: 0 },
+    soon60: { certs: 0, carnets: 0 },
+    upcoming90: { certs: 0, carnets: 0 },
+  };
+
+  const classifyBucket = (diffDays: number): ExpirationBucket | null => {
+    if (diffDays >= -90 && diffDays < 0) return "expired_recent";
+    if (diffDays >= 0 && diffDays <= 30) return "urgent_30";
+    if (diffDays > 30 && diffDays <= 60) return "soon_60";
+    if (diffDays > 60 && diffDays <= 90) return "upcoming_90";
+    return null;
+  };
+
+  const recordItem = (
+    kind: "cert" | "carnet",
+    rawDate: string | null | undefined,
+    courseName: string,
+    sedeName: string | null,
+  ) => {
+    if (!rawDate || rawDate.length < 10) return;
+    const ymd = rawDate.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return;
+
+    const monthKey = ymd.slice(0, 7);
+    const diffDays = Math.round((ymdToUtcMs(ymd) - todayMs) / (24 * 60 * 60 * 1000));
+
+    // Add to 6-month lookahead timeline if within future/current window
+    const timelinePoint = timelineMap.get(monthKey);
+    if (timelinePoint && diffDays >= 0) {
+      if (kind === "cert") timelinePoint.certificados++;
+      else timelinePoint.carnets++;
+    }
+
+    const bucket = classifyBucket(diffDays);
+    if (!bucket) return;
+
+    const bucketSummary =
+      bucket === "expired_recent"
+        ? summary.expiredRecent
+        : bucket === "urgent_30"
+          ? summary.urgent30
+          : bucket === "soon_60"
+            ? summary.soon60
+            : summary.upcoming90;
+
+    if (kind === "cert") bucketSummary.certs++;
+    else bucketSummary.carnets++;
+
+    const cleanSede = sedeName?.trim() || null;
+    const key = `${bucket}::${courseName}::${cleanSede || ""}::${monthKey}`;
+    const existing = groupMap.get(key);
+    if (existing) {
+      if (kind === "cert") existing.certificadosCount++;
+      else existing.carnetsCount++;
+      if (diffDays < existing.earliestDaysRemaining) {
+        existing.earliestDaysRemaining = diffDays;
+      }
+    } else {
+      groupMap.set(key, {
+        id: key,
+        courseName,
+        sedeName: cleanSede,
+        monthKey,
+        monthLabel: formatMonthLabelEs(monthKey),
+        bucket,
+        certificadosCount: kind === "cert" ? 1 : 0,
+        carnetsCount: kind === "carnet" ? 1 : 0,
+        earliestDaysRemaining: diffDays,
+      });
+    }
+  };
+
+  for (const row of certRows) {
+    const nroOsi = row.nro_osi as number | null;
+    if (nroOsi == null || !visibleOsiIds.has(nroOsi)) continue;
+    const courseInfo = row.catalogo_servicios as { nombre?: string } | null;
+    const sedeInfo = row.empresa_sedes as { nombre_sede?: string } | null;
+    const courseName = extractCourseName(courseInfo?.nombre, row.snapshot_contenido);
+    recordItem("cert", row.fecha_vencimiento as string, courseName, sedeInfo?.nombre_sede ?? null);
+  }
+
+  for (const row of carnetRows) {
+    const certRel = row.certificados as unknown as {
+      nro_osi?: number | null;
+      snapshot_contenido?: unknown;
+      catalogo_servicios?: { nombre?: string } | null;
+      empresa_sedes?: { nombre_sede?: string } | null;
+    } | null;
+    const nroOsi = certRel?.nro_osi ?? null;
+    if (nroOsi == null || !visibleOsiIds.has(nroOsi)) continue;
+    const courseName =
+      certRel?.catalogo_servicios?.nombre?.trim() ||
+      (row.titulo_curso as string | null)?.trim() ||
+      extractCourseName(null, certRel?.snapshot_contenido);
+    recordItem(
+      "carnet",
+      row.fecha_vencimiento as string,
+      courseName,
+      certRel?.empresa_sedes?.nombre_sede ?? null,
+    );
+  }
+
+  const bucketRank: Record<ExpirationBucket, number> = {
+    expired_recent: 0,
+    urgent_30: 1,
+    soon_60: 2,
+    upcoming_90: 3,
+  };
+
+  const groups = Array.from(groupMap.values()).sort((a, b) => {
+    const rankDiff = bucketRank[a.bucket] - bucketRank[b.bucket];
+    if (rankDiff !== 0) return rankDiff;
+    if (a.earliestDaysRemaining !== b.earliestDaysRemaining) {
+      return a.earliestDaysRemaining - b.earliestDaysRemaining;
+    }
+    return (
+      b.certificadosCount +
+      b.carnetsCount -
+      (a.certificadosCount + a.carnetsCount)
+    );
+  });
+
+  return {
+    data: {
+      ...summary,
+      totalAttentionCerts:
+        summary.expiredRecent.certs +
+        summary.urgent30.certs +
+        summary.soon60.certs +
+        summary.upcoming90.certs,
+      totalAttentionCarnets:
+        summary.expiredRecent.carnets +
+        summary.urgent30.carnets +
+        summary.soon60.carnets +
+        summary.upcoming90.carnets,
+      groups,
+      monthlyTimeline: Array.from(timelineMap.values()),
+    },
+  };
 }

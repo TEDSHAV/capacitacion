@@ -1936,6 +1936,52 @@ export interface ClienteBatchSummary {
   certificate_ids: number[];
   city_names: string[];
   sede_names: string[];
+  carnet_count?: number;
+  has_carnets?: boolean;
+}
+
+export type ExpirationBucket =
+  | "expired_recent"
+  | "urgent_30"
+  | "soon_60"
+  | "upcoming_90";
+
+// Strictly anonymized renewal radar group — never contains participant PII,
+// cédulas, certificate/carnet IDs, or nro_osi so clients contact SHA to renew.
+export interface ClienteExpirationGroup {
+  id: string;
+  courseName: string;
+  sedeName: string | null;
+  monthKey: string;
+  monthLabel: string;
+  bucket: ExpirationBucket;
+  certificadosCount: number;
+  carnetsCount: number;
+  earliestDaysRemaining: number;
+}
+
+export interface ClienteExpirationTimelinePoint {
+  monthKey: string;
+  monthLabel: string;
+  certificados: number;
+  carnets: number;
+}
+
+export interface ClienteExpirationSummary {
+  expiredRecent: { certs: number; carnets: number };
+  urgent30: { certs: number; carnets: number };
+  soon60: { certs: number; carnets: number };
+  upcoming90: { certs: number; carnets: number };
+  totalAttentionCerts: number;
+  totalAttentionCarnets: number;
+  groups: ClienteExpirationGroup[];
+  monthlyTimeline: ClienteExpirationTimelinePoint[];
+}
+
+export interface ClientePortalQueryResult {
+  metrics: ClienteMetrics;
+  batches: ClienteBatchSummary[];
+  totalCount: number;
 }
 
 // Minimal subset of ClienteBatchSummary for OSIs hidden from the cliente portal
@@ -1989,6 +2035,7 @@ export interface ClienteCertificateRow {
   company_razon_social: string;
   calificacion: number;
   total_count: number;
+  carnet_id?: number | null;
 }
 
 export interface ClienteCarnetRow {
