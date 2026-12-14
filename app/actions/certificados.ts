@@ -3038,14 +3038,15 @@ export async function getBatchCertificateDetailsAction(
     const totalCertificates = batchCertIds.length;
 
     const existingCarnetCertIds = new Set<number>();
+    let totalAnyCarnets = 0;
     if (batchCertIds.length > 0) {
       const { data: existingCarnets } = await supabase
         .from("carnets")
-        .select("id_certificado")
-        .in("id_certificado", batchCertIds)
-        .eq("is_active", true);
+        .select("id, id_certificado, is_active")
+        .in("id_certificado", batchCertIds);
+      totalAnyCarnets = existingCarnets?.length ?? 0;
       for (const c of existingCarnets || []) {
-        if (c.id_certificado != null) {
+        if (c.is_active && c.id_certificado != null) {
           existingCarnetCertIds.add(c.id_certificado);
         }
       }
@@ -3121,6 +3122,7 @@ export async function getBatchCertificateDetailsAction(
         catalog_course_content,
         total_certificates: totalCertificates,
         total_carnets: totalCarnets,
+        total_any_carnets: totalAnyCarnets,
         carnets_missing: carnetsMissing,
         missing_carnet_participants,
       }

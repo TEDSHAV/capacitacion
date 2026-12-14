@@ -140,7 +140,9 @@ export async function getOverviewMetrics(
         (from, to) =>
           supabase
             .from("carnets")
-            .select("id, is_active, fecha_emision, fecha_vencimiento, id_certificado, created_at")
+            .select("id, is_active, fecha_emision, fecha_vencimiento, id_certificado, created_at, certificados!inner(is_active)")
+            .eq("is_active", true)
+            .eq("certificados.is_active", true)
             .range(from, to),
         "getOverviewMetrics.carnets",
       ),
@@ -1358,7 +1360,9 @@ export async function getCarnetsMetrics(
       (from, to) => {
         let q = supabase
           .from("carnets")
-          .select("id, fecha_emision, fecha_vencimiento, is_active, created_at")
+          .select("id, fecha_emision, fecha_vencimiento, is_active, created_at, certificados!inner(is_active)")
+          .eq("is_active", true)
+          .eq("certificados.is_active", true)
           .order("created_at", { ascending: false });
         if (dateFrom) q = q.gte("fecha_emision", dateFrom);
         if (dateTo) q = q.lte("fecha_emision", dateTo);

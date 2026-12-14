@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient } from "@/utils/supabase/server";
 import {
   Carnet,
   CarnetGeneration,
@@ -273,6 +273,7 @@ export async function getCarnetById(
         *,
         certificado:certificados(
           id,
+          is_active,
           calificacion,
           created_at,
           fecha_emision,
@@ -307,6 +308,7 @@ export async function getCarnetById(
       `,
       )
       .eq("id", id)
+      .eq("is_active", true)
       .single();
 
     if (error) {
@@ -314,6 +316,16 @@ export async function getCarnetById(
       return {
         success: false,
         error: "Error fetching carnet",
+      };
+    }
+
+    const certRel = Array.isArray((data as any)?.certificado)
+      ? (data as any).certificado[0]
+      : (data as any)?.certificado;
+    if (certRel && certRel.is_active === false) {
+      return {
+        success: false,
+        error: "Carnet belongs to an inactive certificate",
       };
     }
 
@@ -345,6 +357,7 @@ export async function getCarnetsByCertificateId(
         *,
         certificado:certificados(
           id,
+          is_active,
           calificacion,
           created_at,
           fecha_emision,
@@ -379,6 +392,7 @@ export async function getCarnetsByCertificateId(
       `,
       )
       .eq("id_certificado", certificateId)
+      .eq("is_active", true)
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -389,13 +403,18 @@ export async function getCarnetsByCertificateId(
       };
     }
 
+    const activeData = (data || []).filter((c: any) => {
+      const certRel = Array.isArray(c.certificado) ? c.certificado[0] : c.certificado;
+      return !certRel || certRel.is_active !== false;
+    });
+
     console.log(
-      `✅ Found ${data?.length || 0} carnets for certificate ${certificateId}`,
+      `✅ Found ${activeData.length} carnets for certificate ${certificateId}`,
     );
 
     return {
       success: true,
-      data: data as Carnet[],
+      data: activeData as Carnet[],
     };
   } catch (error) {
     console.error("Error in getCarnetsByCertificateId:", error);
@@ -450,6 +469,7 @@ export async function getCarnetsRelationships(
         `,
         )
         .eq("nro_osi", osiId)
+        .eq("is_active", true)
         .order("created_at", { ascending: false }),
 
       // Get carnets for this OSI
@@ -481,6 +501,7 @@ export async function getCarnetsRelationships(
         `,
         )
         .eq("id_osi", osiId)
+        .eq("is_active", true)
         .order("created_at", { ascending: false }),
 
       // Get OSI details
@@ -1436,10 +1457,42 @@ export async function generateSingleCarnetAction(
       return { success: false, message: result.message };
     }
 
+    const certUpdatePayload: Record<string, unknown> = {};
     if (cert.fecha_vencimiento !== expiryDate) {
+      certUpdatePayload.fecha_vencimiento = expiryDate;
+    }
+
+    if (cert.snapshot_contenido) {
+      try {
+        const s =
+          typeof cert.snapshot_contenido === "string"
+            ? JSON.parse(cert.snapshot_contenido)
+            : { ...cert.snapshot_contenido };
+        let snapshotChanged = false;
+        if (s.certificado_detalles?.skip_carnets === true) {
+          s.certificado_detalles.skip_carnets = false;
+          snapshotChanged = true;
+        }
+        if (s.fecha_vencimiento !== expiryDate) {
+          s.fecha_vencimiento = expiryDate;
+          snapshotChanged = true;
+        }
+        if (s.certificado && typeof s.certificado === "object" && s.certificado.fecha_vencimiento !== expiryDate) {
+          s.certificado.fecha_vencimiento = expiryDate;
+          snapshotChanged = true;
+        }
+        if (snapshotChanged) {
+          certUpdatePayload.snapshot_contenido = JSON.stringify(s);
+        }
+      } catch {
+        // ignore snapshot parse error
+      }
+    }
+
+    if (Object.keys(certUpdatePayload).length > 0) {
       await supabase
         .from("certificados")
-        .update({ fecha_vencimiento: expiryDate })
+        .update(certUpdatePayload)
         .eq("id", cert.id);
     }
 
@@ -1456,6 +1509,390 @@ export async function generateSingleCarnetAction(
     return {
       success: false,
       message: error instanceof Error ? error.message : "Error inesperado al generar carnet",
+    };
+  }
+}
+
+/**
+ * Checks whether the currently authenticated user belongs to the TED department
+ * (usuarios.departamento === 6, or department name matching TED / Tecnología).
+ */
+export async function checkIsTedUserAction(): Promise<{
+  isTed: boolean;
+  reason?: string;
+}> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return { isTed: false, reason: "No autenticado" };
+    }
+
+    const admin = await createAdminClient();
+    const { data: usuario, error } = await admin
+      .from("usuarios")
+      .select(
+        "id, departamento, departamentos!usuarios_departamento_fkey(id, nombre)",
+      )
+      .eq("id_auth", user.id)
+      .maybeSingle();
+
+    if (error || !usuario) {
+      return { isTed: false, reason: "Usuario no encontrado" };
+    }
+
+    const deptRel = Array.isArray(usuario.departamentos)
+      ? usuario.departamentos[0]
+      : (usuario.departamentos as { id?: number; nombre?: string } | null);
+    const deptId = usuario.departamento ?? deptRel?.id ?? null;
+    const deptName = (deptRel?.nombre || "").trim();
+
+    if (deptId === 6 || /^ted$/i.test(deptName) || /\bted\b|tecnolog/i.test(deptName)) {
+      return { isTed: true };
+    }
+
+    return {
+      isTed: false,
+      reason: "Esta acción está restringida al departamento TED.",
+    };
+  } catch (error) {
+    console.error("Error in checkIsTedUserAction:", error);
+    return { isTed: false, reason: "Error al verificar permisos" };
+  }
+}
+
+function buildSnapshotWithSkippedCarnets(
+  rawSnapshot: string | Record<string, unknown> | null | undefined,
+): string | null {
+  if (!rawSnapshot) {
+    return JSON.stringify({
+      certificado_detalles: { skip_carnets: true },
+      fecha_vencimiento: null,
+    });
+  }
+
+  try {
+    const parsed =
+      typeof rawSnapshot === "string"
+        ? JSON.parse(rawSnapshot)
+        : { ...rawSnapshot };
+
+    if (!parsed || typeof parsed !== "object") {
+      return null;
+    }
+
+    if (
+      !parsed.certificado_detalles ||
+      typeof parsed.certificado_detalles !== "object"
+    ) {
+      parsed.certificado_detalles = {};
+    }
+    parsed.certificado_detalles.skip_carnets = true;
+    parsed.fecha_vencimiento = null;
+
+    if (parsed.certificado && typeof parsed.certificado === "object") {
+      parsed.certificado.fecha_vencimiento = null;
+    }
+
+    return JSON.stringify(parsed);
+  } catch (err) {
+    console.warn("Could not parse snapshot_contenido while marking skip_carnets:", err);
+    return null;
+  }
+}
+
+/**
+ * Permanently deletes all carnets linked to a specific issued certificate batch
+ * and marks the batch's certificates with `skip_carnets: true` (and `fecha_vencimiento: null`)
+ * so they behave identically to a batch issued with "No emitir carnets para este lote".
+ * Restricted exclusively to TED department users.
+ */
+export async function deleteCarnetsForBatchAction(
+  osiNumber: number,
+  courseId?: number,
+  companyName?: string,
+  idEmpresa?: number | null,
+  emissionDate?: string | null,
+): Promise<{
+  success: boolean;
+  message: string;
+  deletedCount: number;
+}> {
+  try {
+    const authCheck = await checkIsTedUserAction();
+    if (!authCheck.isTed) {
+      return {
+        success: false,
+        message:
+          authCheck.reason ||
+          "No autorizado: esta acción está restringida al departamento TED.",
+        deletedCount: 0,
+      };
+    }
+
+    if (!osiNumber || isNaN(osiNumber)) {
+      return {
+        success: false,
+        message: "Número de OSI inválido.",
+        deletedCount: 0,
+      };
+    }
+
+    const admin = await createAdminClient();
+
+    let query = admin
+      .from("certificados")
+      .select("id, snapshot_contenido, fecha_vencimiento, empresas(razon_social)")
+      .eq("nro_osi", osiNumber)
+      .eq("is_active", true);
+
+    if (courseId) {
+      query = query.eq("id_curso", courseId);
+    }
+    if (idEmpresa) {
+      query = query.eq("id_empresa", idEmpresa);
+    }
+    if (emissionDate) {
+      query = query.eq("fecha_emision", emissionDate);
+    }
+
+    const { data: rawCertificates, error: certError } = await query;
+    if (certError) {
+      console.error("Error fetching certificates in deleteCarnetsForBatchAction:", certError);
+      return {
+        success: false,
+        message: `Error al consultar certificados del lote: ${certError.message}`,
+        deletedCount: 0,
+      };
+    }
+
+    let matchingCerts = rawCertificates || [];
+    if (companyName && !idEmpresa) {
+      const targetCompany = companyName.trim().toLowerCase();
+      matchingCerts = matchingCerts.filter((c: any) => {
+        let snapComp = "";
+        if (c.snapshot_contenido) {
+          try {
+            const snap =
+              typeof c.snapshot_contenido === "string"
+                ? JSON.parse(c.snapshot_contenido)
+                : c.snapshot_contenido;
+            snapComp =
+              snap?.osi?.cliente_nombre_empresa ||
+              snap?.cliente?.nombre_empresa ||
+              snap?.empresa?.razon_social ||
+              "";
+          } catch {}
+        }
+        const dbComp = Array.isArray(c.empresas)
+          ? c.empresas[0]?.razon_social
+          : (c.empresas as any)?.razon_social;
+        const actualComp = (snapComp || dbComp || "").trim().toLowerCase();
+        return actualComp === targetCompany;
+      });
+    }
+
+    if (matchingCerts.length === 0) {
+      return {
+        success: false,
+        message: `No se encontraron certificados activos para el lote seleccionado (OSI ${osiNumber}).`,
+        deletedCount: 0,
+      };
+    }
+
+    const certIds = matchingCerts.map((c: any) => c.id as number);
+
+    // 1. Delete all carnets (active or inactive) linked to these certificates
+    const { data: deletedRows, error: deleteError } = await admin
+      .from("carnets")
+      .delete()
+      .in("id_certificado", certIds)
+      .select("id");
+
+    if (deleteError) {
+      console.error("Error deleting batch carnets:", deleteError);
+      return {
+        success: false,
+        message: `Error al eliminar carnets: ${deleteError.message}`,
+        deletedCount: 0,
+      };
+    }
+
+    const deletedCount = deletedRows?.length ?? 0;
+
+    // 2. Mark certificates in this batch as skip_carnets = true and clear fecha_vencimiento
+    const CHUNK_SIZE = 20;
+    for (let i = 0; i < matchingCerts.length; i += CHUNK_SIZE) {
+      const chunk = matchingCerts.slice(i, i + CHUNK_SIZE);
+      await Promise.all(
+        chunk.map(async (cert: any) => {
+          const updatedSnapshot = buildSnapshotWithSkippedCarnets(
+            cert.snapshot_contenido,
+          );
+          const updatePayload: Record<string, unknown> = {
+            fecha_vencimiento: null,
+          };
+          if (updatedSnapshot !== null) {
+            updatePayload.snapshot_contenido = updatedSnapshot;
+          }
+          const { error: updErr } = await admin
+            .from("certificados")
+            .update(updatePayload)
+            .eq("id", cert.id);
+          if (updErr) {
+            console.error(
+              `Warning: failed to update skip_carnets snapshot on cert ${cert.id}:`,
+              updErr,
+            );
+          }
+        }),
+      );
+    }
+
+    revalidatePath("/dashboard/capacitacion/gestion-certificados");
+    revalidatePath("/dashboard/capacitacion/gestion-osi");
+    revalidatePath("/dashboard/capacitacion/indicadores");
+    revalidatePath("/dashboard/capacitacion/reportes");
+
+    return {
+      success: true,
+      message:
+        deletedCount > 0
+          ? `Se eliminaron permanentemente ${deletedCount} carnet${deletedCount === 1 ? "" : "s"} del lote (OSI ${osiNumber}). Los certificados permanecen intactos.`
+          : `No había carnets registrados en este lote, pero se actualizó la marca de no emisión de carnets en ${matchingCerts.length} certificado${matchingCerts.length === 1 ? "" : "s"}.`,
+      deletedCount,
+    };
+  } catch (error) {
+    console.error("Error in deleteCarnetsForBatchAction:", error);
+    return {
+      success: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al eliminar los carnets del lote.",
+      deletedCount: 0,
+    };
+  }
+}
+
+/**
+ * Permanently deletes the carnet(s) linked to a single certificate and marks
+ * that certificate with `skip_carnets: true` and `fecha_vencimiento: null`.
+ * Restricted exclusively to TED department users.
+ */
+export async function deleteSingleCarnetAction(
+  certificateId: number,
+): Promise<{
+  success: boolean;
+  message: string;
+  deletedCount: number;
+}> {
+  try {
+    const authCheck = await checkIsTedUserAction();
+    if (!authCheck.isTed) {
+      return {
+        success: false,
+        message:
+          authCheck.reason ||
+          "No autorizado: esta acción está restringida al departamento TED.",
+        deletedCount: 0,
+      };
+    }
+
+    if (!certificateId || isNaN(certificateId)) {
+      return {
+        success: false,
+        message: "ID de certificado inválido.",
+        deletedCount: 0,
+      };
+    }
+
+    const admin = await createAdminClient();
+
+    const { data: cert, error: certError } = await admin
+      .from("certificados")
+      .select(
+        "id, snapshot_contenido, fecha_vencimiento, participantes_certificados(nombre)",
+      )
+      .eq("id", certificateId)
+      .maybeSingle();
+
+    if (certError || !cert) {
+      return {
+        success: false,
+        message: "No se encontró el certificado especificado.",
+        deletedCount: 0,
+      };
+    }
+
+    const { data: deletedRows, error: deleteError } = await admin
+      .from("carnets")
+      .delete()
+      .eq("id_certificado", certificateId)
+      .select("id");
+
+    if (deleteError) {
+      console.error("Error deleting single carnet:", deleteError);
+      return {
+        success: false,
+        message: `Error al eliminar el carnet: ${deleteError.message}`,
+        deletedCount: 0,
+      };
+    }
+
+    const deletedCount = deletedRows?.length ?? 0;
+
+    const updatedSnapshot = buildSnapshotWithSkippedCarnets(
+      cert.snapshot_contenido,
+    );
+    const updatePayload: Record<string, unknown> = {
+      fecha_vencimiento: null,
+    };
+    if (updatedSnapshot !== null) {
+      updatePayload.snapshot_contenido = updatedSnapshot;
+    }
+
+    const { error: updErr } = await admin
+      .from("certificados")
+      .update(updatePayload)
+      .eq("id", certificateId);
+
+    if (updErr) {
+      console.error(
+        `Warning: failed to update skip_carnets snapshot on cert ${certificateId}:`,
+        updErr,
+      );
+    }
+
+    const participante = Array.isArray(cert.participantes_certificados)
+      ? cert.participantes_certificados[0]
+      : (cert.participantes_certificados as { nombre?: string } | null);
+    const participantName = participante?.nombre || `#${certificateId}`;
+
+    revalidatePath("/dashboard/capacitacion/gestion-certificados");
+    revalidatePath("/dashboard/capacitacion/gestion-osi");
+    revalidatePath("/dashboard/capacitacion/indicadores");
+    revalidatePath("/dashboard/capacitacion/reportes");
+
+    return {
+      success: true,
+      message:
+        deletedCount > 0
+          ? `Se eliminó permanentemente el carnet de ${participantName}. El certificado permanece activo e intacto.`
+          : `No se encontró un carnet activo para ${participantName}, pero se actualizó el certificado para no incluir carnet.`,
+      deletedCount,
+    };
+  } catch (error) {
+    console.error("Error in deleteSingleCarnetAction:", error);
+    return {
+      success: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "Error inesperado al eliminar el carnet.",
+      deletedCount: 0,
     };
   }
 }

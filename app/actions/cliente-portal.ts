@@ -476,7 +476,7 @@ export async function getClienteCertificates(
         participant_nacionalidad: participant?.nacionalidad || "V",
         course_nombre: courseNombre,
         course_id: (course?.id as number) || 0,
-        course_emite_carnet: (course?.emite_carnet as boolean) || carnetId != null,
+        course_emite_carnet: carnetId != null,
         fecha_emision: (row.fecha_emision as string) || "",
         // Keep fecha_vencimiento empty in client portal participant rows
         fecha_vencimiento: "",
@@ -543,6 +543,22 @@ export async function getClienteCertificates(
       return { error: directError.message };
     }
 
+    const multiCertIds = (directData || []).map((r: Record<string, unknown>) => r.id as number).filter(Boolean);
+    const multiCarnetByCertId = new Map<number, number>();
+    if (multiCertIds.length > 0) {
+      const { data: carnetRows } = await supabase
+        .from("carnets")
+        .select("id, id_certificado")
+        .eq("id_empresa", empresaId)
+        .eq("is_active", true)
+        .in("id_certificado", multiCertIds);
+      for (const c of carnetRows || []) {
+        if (c.id_certificado != null && !multiCarnetByCertId.has(c.id_certificado)) {
+          multiCarnetByCertId.set(c.id_certificado, c.id);
+        }
+      }
+    }
+
     const directRows: ClienteCertificateRow[] = (directData || []).map((row: Record<string, unknown>) => {
       const participant = row.participantes_certificados as Record<string, string>;
       const course = row.catalogo_servicios as Record<string, unknown> | null;
@@ -562,15 +578,18 @@ export async function getClienteCertificates(
         }
       }
 
+      const certId = row.id as number;
+      const carnetId = multiCarnetByCertId.get(certId) ?? null;
+
       return {
-        id: row.id as number,
+        id: certId,
         uuid: (row.uuid as string) || undefined,
         participant_nombre: participant?.nombre || "",
         participant_cedula: participant?.cedula || "",
         participant_nacionalidad: participant?.nacionalidad || "V",
         course_nombre: courseNombre,
         course_id: (course?.id as number) || 0,
-        course_emite_carnet: (course?.emite_carnet as boolean) || false,
+        course_emite_carnet: carnetId != null,
         fecha_emision: (row.fecha_emision as string) || "",
         fecha_vencimiento: (row.fecha_vencimiento as string) || "",
         is_active: (row.is_active as boolean) || false,
@@ -581,6 +600,7 @@ export async function getClienteCertificates(
         company_razon_social: (company?.razon_social as string) || "",
         calificacion: (row.calificacion as number) || 0,
         total_count: directCount || 0,
+        carnet_id: carnetId,
       };
     });
 
@@ -632,6 +652,22 @@ export async function getClienteCertificates(
     return { error: directError.message };
   }
 
+  const visibleCertIds = (directData || []).map((r: Record<string, unknown>) => r.id as number).filter(Boolean);
+  const visibleCarnetByCertId = new Map<number, number>();
+  if (visibleCertIds.length > 0) {
+    const { data: carnetRows } = await supabase
+      .from("carnets")
+      .select("id, id_certificado")
+      .eq("id_empresa", empresaId)
+      .eq("is_active", true)
+      .in("id_certificado", visibleCertIds);
+    for (const c of carnetRows || []) {
+      if (c.id_certificado != null && !visibleCarnetByCertId.has(c.id_certificado)) {
+        visibleCarnetByCertId.set(c.id_certificado, c.id);
+      }
+    }
+  }
+
   const directRows: ClienteCertificateRow[] = (directData || []).map((row: Record<string, unknown>) => {
     const participant = row.participantes_certificados as Record<string, string>;
     const course = row.catalogo_servicios as Record<string, unknown> | null;
@@ -651,15 +687,18 @@ export async function getClienteCertificates(
       }
     }
 
+    const certId = row.id as number;
+    const carnetId = visibleCarnetByCertId.get(certId) ?? null;
+
     return {
-      id: row.id as number,
+      id: certId,
       uuid: (row.uuid as string) || undefined,
       participant_nombre: participant?.nombre || "",
       participant_cedula: participant?.cedula || "",
       participant_nacionalidad: participant?.nacionalidad || "V",
       course_nombre: courseNombre,
       course_id: (course?.id as number) || 0,
-      course_emite_carnet: (course?.emite_carnet as boolean) || false,
+      course_emite_carnet: carnetId != null,
       fecha_emision: (row.fecha_emision as string) || "",
       fecha_vencimiento: (row.fecha_vencimiento as string) || "",
       is_active: (row.is_active as boolean) || false,
@@ -670,6 +709,7 @@ export async function getClienteCertificates(
       company_razon_social: (company?.razon_social as string) || "",
       calificacion: (row.calificacion as number) || 0,
       total_count: directCount || 0,
+      carnet_id: carnetId,
     };
   });
 
@@ -701,11 +741,12 @@ export async function getClienteCarnets(
       `id, nombre_participante, cedula_participante, titulo_curso, 
        fecha_emision, fecha_vencimiento, is_active, id_empresa, 
        id_certificado, id_osi,
-       certificados!inner(id_estado, fecha_emision, nro_osi, id_ciudad, id_sede)`,
+       certificados!inner(id_estado, fecha_emision, nro_osi, id_ciudad, id_sede, is_active)`,
       { count: "exact" },
     )
     .eq("id_empresa", empresaId)
-    .eq("is_active", true);
+    .eq("is_active", true)
+    .eq("certificados.is_active", true);
 
   // Only include OSIs visible to the cliente portal
   if (visibleArr.length > 0) query = query.in("certificados.nro_osi", visibleArr);
@@ -801,11 +842,12 @@ export async function getClienteMetrics(
   let carnetCountQuery = supabase
     .from("carnets")
     .select(
-      "id, certificados!inner(nro_osi, id_ciudad, id_sede)",
+      "id, certificados!inner(nro_osi, id_ciudad, id_sede, is_active)",
       { count: "exact", head: true },
     )
     .eq("id_empresa", empresaId)
-    .eq("is_active", true);
+    .eq("is_active", true)
+    .eq("certificados.is_active", true);
 
   if (visibleArr.length > 0) carnetCountQuery = carnetCountQuery.in("certificados.nro_osi", visibleArr);
   if (sessionSedeIds && sessionSedeIds.length > 0) {
@@ -2160,9 +2202,10 @@ export async function getClientePortalQuery(
     fetchAllPages<Record<string, unknown>>((from, to) => {
       let q = supabase
         .from("carnets")
-        .select("id, id_certificado, certificados!inner(nro_osi, id_ciudad, id_sede, id_curso, fecha_emision)")
+        .select("id, id_certificado, certificados!inner(nro_osi, id_ciudad, id_sede, id_curso, fecha_emision, is_active)")
         .eq("id_empresa", empresaId)
-        .eq("is_active", true);
+        .eq("is_active", true)
+        .eq("certificados.is_active", true);
 
       if (sessionSedeIds && sessionSedeIds.length > 0) {
         q = q.in("certificados.id_sede", sessionSedeIds);
@@ -2270,7 +2313,7 @@ export async function getClientePortalQuery(
     batch.participant_count++;
     batch.certificate_ids.push(certId);
     batch.carnet_count = (batch.carnet_count || 0) + certCarnets;
-    if (certCarnets > 0 || courseInfo?.emite_carnet) {
+    if (certCarnets > 0) {
       batch.has_carnets = true;
     }
     if (
@@ -2400,10 +2443,11 @@ export async function getClienteUpcomingExpirations(
         .from("carnets")
         .select(
           `fecha_vencimiento, titulo_curso,
-           certificados!inner(nro_osi, id_ciudad, id_sede, snapshot_contenido, catalogo_servicios!left(nombre), empresa_sedes!left(nombre_sede))`,
+           certificados!inner(nro_osi, id_ciudad, id_sede, is_active, snapshot_contenido, catalogo_servicios!left(nombre), empresa_sedes!left(nombre_sede))`,
         )
         .eq("id_empresa", empresaId)
         .eq("is_active", true)
+        .eq("certificados.is_active", true)
         .not("fecha_vencimiento", "is", null)
         .gte("fecha_vencimiento", windowStartYmd)
         .lte("fecha_vencimiento", timelineEndYmd);

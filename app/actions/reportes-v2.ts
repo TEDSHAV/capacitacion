@@ -342,7 +342,7 @@ export async function getReportesV2Data(
           .order("nombre_apellido", { ascending: true });
       }, "facilitadores"),
 
-      // 7. carnets
+      // 7. carnets (only active carnets linked to active certificates)
       fetchTableParallel<{
         id: number;
         is_active: boolean;
@@ -353,10 +353,16 @@ export async function getReportesV2Data(
       }>(() => {
         let q = supabase
           .from("carnets")
-          .select("id, is_active, fecha_emision, fecha_vencimiento, id_certificado, created_at", { count: "exact" })
+          .select(
+            "id, is_active, fecha_emision, fecha_vencimiento, id_certificado, created_at, certificados!inner(is_active, id_estado)",
+            { count: "exact" },
+          )
+          .eq("is_active", true)
+          .eq("certificados.is_active", true)
           .order("id", { ascending: true });
         if (dateFrom) q = q.gte("fecha_emision", dateFrom);
         if (dateTo) q = q.lte("fecha_emision", dateTo);
+        if (stateId) q = q.eq("certificados.id_estado", stateId);
         return q;
       }, "carnets"),
 

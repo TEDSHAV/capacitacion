@@ -203,10 +203,12 @@ export async function downloadBatchAction(
           : !!cert.carnets?.is_active;
 
         const carnetEligible =
-          choice === "carnets" ||
           hasActiveCarnet ||
           (!snapshot.certificado_detalles?.skip_carnets &&
-            (cert.id_plantilla_carnet || snapshot.plantilla?.id_plantilla_carnet || shouldEmiteCarnet));
+            (choice === "carnets" ||
+              cert.id_plantilla_carnet ||
+              snapshot.plantilla?.id_plantilla_carnet ||
+              shouldEmiteCarnet));
 
         if (
           (choice === "full" || choice === "carnets") &&
@@ -393,7 +395,9 @@ export async function downloadBatchAction(
     results.success = false;
     const defaultMsg = choice === "resultado"
       ? "Esta OSI no tiene encuestas registradas para generar el Resultado de la Actividad."
-      : "No se pudieron generar archivos para el ZIP. Verifique los datos de los certificados.";
+      : choice === "carnets"
+        ? "Este lote no tiene carnets emitidos activos."
+        : "No se pudieron generar archivos para el ZIP. Verifique los datos de los certificados.";
     results.errors.push(defaultMsg);
     return results;
   }

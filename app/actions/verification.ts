@@ -58,7 +58,7 @@ export async function searchByParticipantId(idNumber: string): Promise<{
 
     if (cError) throw cError;
 
-    // 3. Fetch carnets
+    // 3. Fetch carnets (only active carnets linked to active certificates)
     const { data: carnets, error: carnetError } = await supabase
       .from("carnets")
       .select(`
@@ -67,10 +67,12 @@ export async function searchByParticipantId(idNumber: string): Promise<{
         titulo_curso,
         fecha_emision,
         fecha_vencimiento,
-        is_active
+        is_active,
+        certificados!inner(is_active)
       `)
       .eq("id_participante", participant.id)
       .eq("is_active", true)
+      .eq("certificados.is_active", true)
       .order("fecha_emision", { ascending: false });
 
     if (carnetError) throw carnetError;

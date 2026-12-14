@@ -11,6 +11,8 @@ import { BatchEditModal } from "./components/batch-edit-modal";
 import { AnularCertificateModal } from "./components/anular-certificate-modal";
 import { ReactivarCertificateModal } from "./components/reactivar-certificate-modal";
 import { GenerateCarnetModal } from "./components/generate-carnet-modal";
+import { DeleteCarnetModal } from "./components/delete-carnet-modal";
+import { checkIsTedUserAction } from "@/app/actions/carnets";
 import {
   getCertificatesForManagement,
   getCompaniesForFilters,
@@ -61,6 +63,26 @@ export default function GestionCertificadosPage() {
   const [isGenerateCarnetOpen, setIsGenerateCarnetOpen] = useState(false);
   const [carnetCertificate, setCarnetCertificate] =
     useState<CertificateManagement | null>(null);
+
+  // --- TED-only carnet deletion state ---
+  const [isTedUser, setIsTedUser] = useState(false);
+  const [isDeleteCarnetOpen, setIsDeleteCarnetOpen] = useState(false);
+  const [deleteCarnetCert, setDeleteCarnetCert] =
+    useState<CertificateManagement | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    checkIsTedUserAction()
+      .then((res) => {
+        if (mounted) setIsTedUser(res.isTed === true);
+      })
+      .catch(() => {
+        if (mounted) setIsTedUser(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Filter options
   const [companies, setCompanies] = useState<
@@ -256,6 +278,23 @@ export default function GestionCertificadosPage() {
     [reloadCerts, addToast],
   );
 
+  // --- Delete single carnet handlers (TED only) ---
+  const handleDeleteCarnet = useCallback(
+    (certificate: CertificateManagement) => {
+      setDeleteCarnetCert(certificate);
+      setIsDeleteCarnetOpen(true);
+    },
+    [],
+  );
+
+  const handleDeleteCarnetSuccess = useCallback(
+    (message: string) => {
+      reloadCerts();
+      addToast(message, "success", 5000);
+    },
+    [reloadCerts, addToast],
+  );
+
   const totalPages = Math.ceil(totalCount / itemsPerPage);
 
   return (
@@ -299,6 +338,7 @@ export default function GestionCertificadosPage() {
         onAnularCertificate={handleAnularCertificate}
         onReactivarCertificate={handleReactivarCertificate}
         onGenerateCarnet={handleGenerateCarnet}
+        onDeleteCarnet={isTedUser ? handleDeleteCarnet : undefined}
         onScoreUpdate={handleScoreUpdate}
         headerActions={
           <Button
@@ -337,6 +377,7 @@ export default function GestionCertificadosPage() {
         initialCourse={batchCourseParam || undefined}
         initialDate={batchDateParam || undefined}
         initialCourseId={batchCourseIdParam ? parseInt(batchCourseIdParam, 10) : undefined}
+        canDeleteCarnets={isTedUser}
       />
 
       {/* Anular Certificate Modal */}
@@ -362,6 +403,16 @@ export default function GestionCertificadosPage() {
         onSuccess={handleGenerateCarnetSuccess}
         certificate={carnetCertificate}
       />
+
+      {/* Delete Single Carnet Modal (TED Only) */}
+      {isTedUser && (
+        <DeleteCarnetModal
+          isOpen={isDeleteCarnetOpen}
+          onClose={() => setIsDeleteCarnetOpen(false)}
+          onSuccess={handleDeleteCarnetSuccess}
+          certificate={deleteCarnetCert}
+        />
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { memo, useState, useEffect, useRef } from "react";
 import { toTitleCase } from "@/utils/string-utils";
 import { CertificateManagement } from "@/types";
 import { Button } from "@/components/ui/button";
-import { Loader2, Pencil, Ban, RotateCcw, CreditCard, Check } from "lucide-react";
+import { Loader2, Pencil, Ban, RotateCcw, CreditCard, Check, Trash2 } from "lucide-react";
 
 interface CertificateTableProps {
   certificates: CertificateManagement[];
@@ -16,6 +16,7 @@ interface CertificateTableProps {
   onAnularCertificate?: (certificate: CertificateManagement) => void;
   onReactivarCertificate?: (certificate: CertificateManagement) => void;
   onGenerateCarnet?: (certificate: CertificateManagement) => void;
+  onDeleteCarnet?: (certificate: CertificateManagement) => void;
   onScoreUpdate?: (
     certificateId: number,
     newScore: number,
@@ -33,6 +34,7 @@ function CertificateTableComponent({
   onAnularCertificate,
   onReactivarCertificate,
   onGenerateCarnet,
+  onDeleteCarnet,
   onScoreUpdate,
   headerActions,
 }: CertificateTableProps) {
@@ -486,13 +488,25 @@ function CertificateTableComponent({
                       </button>
                     )}
                     {certificate.is_active && certificate.has_active_carnet && (
-                      <span
-                        className="w-full inline-flex items-center justify-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        title="Este certificado ya tiene un carnet PVC activo"
-                      >
-                        <Check className="h-2.5 w-2.5" />
-                        Carnet
-                      </span>
+                      <div className="w-full flex items-center gap-1">
+                        <span
+                          className="flex-1 inline-flex items-center justify-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          title="Este certificado ya tiene un carnet PVC activo"
+                        >
+                          <Check className="h-2.5 w-2.5" />
+                          Carnet
+                        </span>
+                        {onDeleteCarnet && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCarnet(certificate)}
+                            className="p-1 rounded-full border border-red-200 text-red-600 bg-red-50/60 hover:bg-red-100 hover:border-red-300 transition-colors shrink-0"
+                            title="Eliminar solo el carnet PVC (Solo TED)"
+                          >
+                            <Trash2 className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                     {onAnularCertificate && certificate.is_active && (
                       <button

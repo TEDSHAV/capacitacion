@@ -14,7 +14,10 @@ import {
   getActiveCoursesForBatchEdit,
   lookupOsiForBatchReassignAction,
 } from "@/app/actions/certificados";
-import { generateCarnetsForBatchAction } from "@/app/actions/carnets";
+import {
+  generateCarnetsForBatchAction,
+  deleteCarnetsForBatchAction,
+} from "@/app/actions/carnets";
 import { toTitleCase } from "@/utils/string-utils";
 import {
   Loader2,
@@ -27,6 +30,7 @@ import {
   RefreshCw,
   BookOpen,
   CreditCard,
+  Trash2,
 } from "lucide-react";
 
 const RichTextEditor = dynamic(
@@ -42,6 +46,7 @@ interface BatchEditModalProps {
   initialCourse?: string;
   initialDate?: string;
   initialCourseId?: number;
+  canDeleteCarnets?: boolean;
 }
 
 interface OSILookup {
@@ -75,6 +80,7 @@ export function BatchEditModal({
   initialCourse = "",
   initialDate = "",
   initialCourseId,
+  canDeleteCarnets = false,
 }: BatchEditModalProps) {
   const [osiNumber, setOsiNumber] = useState(initialOsi);
   const [loading, setLoading] = useState(false);
@@ -100,6 +106,7 @@ export function BatchEditModal({
   interface BatchCarnetStats {
     total_certificates: number;
     total_carnets: number;
+    total_any_carnets?: number;
     carnets_missing: number;
   }
   const [batchStats, setBatchStats] = useState<BatchCarnetStats | null>(null);
@@ -111,9 +118,10 @@ export function BatchEditModal({
   );
   const [generateCarnets, setGenerateCarnets] = useState(false);
   const [generatingCarnetsDirectly, setGeneratingCarnetsDirectly] = useState(false);
+  const [deletingCarnetsDirectly, setDeletingCarnetsDirectly] = useState(false);
   const [checkingReassignOsi, setCheckingReassignOsi] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<{
-    mode: "batch_update" | "direct_carnets";
+    mode: "batch_update" | "direct_carnets" | "delete_carnets";
     reassignTarget?: {
       targetNroOsi: string;
       nombre_empresa?: string;
@@ -279,6 +287,7 @@ export function BatchEditModal({
         const stats = {
           total_certificates: (result.data as any).total_certificates ?? 0,
           total_carnets: (result.data as any).total_carnets ?? 0,
+          total_any_carnets: (result.data as any).total_any_carnets ?? (result.data as any).total_carnets ?? 0,
           carnets_missing: (result.data as any).carnets_missing ?? 0,
         };
         const missingList: BatchMissingCarnetParticipant[] =
@@ -451,6 +460,7 @@ export function BatchEditModal({
           setBatchStats({
             total_certificates: (refreshed.data as any).total_certificates ?? 0,
             total_carnets: (refreshed.data as any).total_carnets ?? 0,
+            total_any_carnets: (refreshed.data as any).total_any_carnets ?? (refreshed.data as any).total_carnets ?? 0,
             carnets_missing: (refreshed.data as any).carnets_missing ?? 0,
           });
           const missingList: BatchMissingCarnetParticipant[] =
@@ -489,6 +499,75 @@ export function BatchEditModal({
       mode: "direct_carnets",
       carnetsCount: selectedCount,
     });
+  };
+
+  const handleDeleteBatchCarnets = () => {
+    if (!selectedOsiData || !batchStats || !canDeleteCarnets) return;
+    const countToDelete = Math.max(
+      batchStats.total_carnets,
+      batchStats.total_any_carnets ?? 0,
+    );
+    if (countToDelete <= 0) return;
+
+    setPendingConfirm({
+      mode: "delete_carnets",
+      carnetsCount: countToDelete,
+    });
+  };
+
+  const executeDeleteBatchCarnets = async () => {
+    if (!selectedOsiData || !canDeleteCarnets) return;
+
+    try {
+      setDeletingCarnetsDirectly(true);
+      const res = await deleteCarnetsForBatchAction(
+        selectedOsiData.nro_osi,
+        selectedOsiData.id_curso,
+        selectedOsiData.company_name,
+        selectedOsiData.id_empresa,
+        selectedOsiData.fecha_emision || undefined,
+      );
+
+      if (res.success) {
+        alert(res.message);
+        setUpdates((prev) => ({ ...prev, fecha_vencimiento: "" }));
+        const refreshed = await getBatchCertificateDetailsAction(
+          selectedOsiData.nro_osi,
+          selectedOsiData.id_curso,
+          selectedOsiData.company_name,
+          selectedOsiData.id_empresa,
+          selectedOsiData.fecha_emision || undefined,
+        );
+        if (refreshed.success && refreshed.data) {
+          setBatchStats({
+            total_certificates: (refreshed.data as any).total_certificates ?? 0,
+            total_carnets: (refreshed.data as any).total_carnets ?? 0,
+            total_any_carnets:
+              (refreshed.data as any).total_any_carnets ??
+              (refreshed.data as any).total_carnets ??
+              0,
+            carnets_missing: (refreshed.data as any).carnets_missing ?? 0,
+          });
+          const missingList: BatchMissingCarnetParticipant[] =
+            (refreshed.data as any).missing_carnet_participants ?? [];
+          setMissingCarnetParticipants(missingList);
+          setSelectedCarnetCertIds(
+            new Set(
+              missingList.filter((p) => p.approved).map((p) => p.certificate_id),
+            ),
+          );
+          setGenerateCarnets(false);
+        }
+        onSuccess();
+      } else {
+        alert(`Error al eliminar carnets: ${res.message}`);
+      }
+    } catch (err) {
+      console.error("Error deleting batch carnets:", err);
+      alert("Ocurrió un error inesperado al eliminar los carnets del lote.");
+    } finally {
+      setDeletingCarnetsDirectly(false);
+    }
   };
 
   const executeBatchUpdate = async (numericOsi: number) => {
@@ -1174,6 +1253,42 @@ export function BatchEditModal({
                         Todos los certificados cuentan con su respectivo carnet PVC activo.
                       </p>
                     )}
+
+                    {canDeleteCarnets &&
+                      (batchStats.total_carnets > 0 ||
+                        (batchStats.total_any_carnets ?? 0) > 0) && (
+                        <div className="pt-2.5 border-t border-red-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="text-[11px] text-gray-600">
+                            <span className="inline-block font-bold uppercase tracking-wider text-[10px] text-red-700 bg-red-100 px-1.5 py-0.5 rounded mr-1.5">
+                              Solo TED
+                            </span>
+                            Elimina los carnets emitidos de este lote sin afectar los certificados.
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={handleDeleteBatchCarnets}
+                            disabled={
+                              loading ||
+                              generatingCarnetsDirectly ||
+                              deletingCarnetsDirectly
+                            }
+                            className="h-8 px-3 text-xs bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg shadow-sm shrink-0"
+                          >
+                            {deletingCarnetsDirectly ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                                Eliminando...
+                              </>
+                            ) : (
+                              <>
+                                <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                                Eliminar carnets del lote
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      )}
                   </div>
                 )}
 
@@ -1408,26 +1523,79 @@ export function BatchEditModal({
           </Button>
         </div>
 
-        {/* Confirmation Dialog for OSI Reassignment and/or Carnet Generation */}
+        {/* Confirmation Dialog for OSI Reassignment, Carnet Generation, or TED Carnet Deletion */}
         {pendingConfirm && selectedOsiData && (
           <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-amber-200 space-y-4">
+            <div
+              className={`bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border space-y-4 ${
+                pendingConfirm.mode === "delete_carnets"
+                  ? "border-red-200"
+                  : "border-amber-200"
+              }`}
+            >
               <div className="flex items-start gap-3">
-                <div className="p-2.5 rounded-xl bg-amber-100 text-amber-700 shrink-0">
-                  <AlertCircle className="h-6 w-6" />
+                <div
+                  className={`p-2.5 rounded-xl shrink-0 ${
+                    pendingConfirm.mode === "delete_carnets"
+                      ? "bg-red-100 text-red-700"
+                      : "bg-amber-100 text-amber-700"
+                  }`}
+                >
+                  {pendingConfirm.mode === "delete_carnets" ? (
+                    <Trash2 className="h-6 w-6" />
+                  ) : (
+                    <AlertCircle className="h-6 w-6" />
+                  )}
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-gray-900">
-                    {pendingConfirm.reassignTarget && pendingConfirm.carnetsCount > 0
-                      ? "Confirmar reasignación y emisión de carnets"
-                      : pendingConfirm.reassignTarget
-                        ? "Confirmar reasignación de OSI"
-                        : "Confirmar generación de carnets PVC"}
+                    {pendingConfirm.mode === "delete_carnets"
+                      ? "Confirmar eliminación de carnets PVC"
+                      : pendingConfirm.reassignTarget && pendingConfirm.carnetsCount > 0
+                        ? "Confirmar reasignación y emisión de carnets"
+                        : pendingConfirm.reassignTarget
+                          ? "Confirmar reasignación de OSI"
+                          : "Confirmar generación de carnets PVC"}
                   </h3>
                   <p className="text-xs text-gray-600 mt-0.5">
-                    {pendingConfirm.reassignTarget
-                      ? <>Está a punto de mover <span className="font-bold text-gray-900">{batchStats?.total_certificates ?? "todos los"} certificado(s)</span> y sus carnets asociados a otra OSI{pendingConfirm.carnetsCount > 0 ? <> y emitir <span className="font-bold text-purple-800">{pendingConfirm.carnetsCount} carnet(s) PVC</span></> : null}.</>
-                      : <>Está a punto de emitir <span className="font-bold text-purple-800">{pendingConfirm.carnetsCount} carnet(s) PVC</span> para este lote. Asegúrese de que el curso corresponda a emisión de carnet.</>}
+                    {pendingConfirm.mode === "delete_carnets" ? (
+                      <>
+                        Está a punto de eliminar permanentemente{" "}
+                        <span className="font-bold text-red-700">
+                          {pendingConfirm.carnetsCount} carnet(s) PVC
+                        </span>{" "}
+                        de este lote. Dejarán de mostrarse en portales, verificación QR, descargas ZIP y métricas.{" "}
+                        <span className="font-semibold text-gray-900">
+                          Los certificados permanecerán activos e intactos.
+                        </span>
+                      </>
+                    ) : pendingConfirm.reassignTarget ? (
+                      <>
+                        Está a punto de mover{" "}
+                        <span className="font-bold text-gray-900">
+                          {batchStats?.total_certificates ?? "todos los"} certificado(s)
+                        </span>{" "}
+                        y sus carnets asociados a otra OSI
+                        {pendingConfirm.carnetsCount > 0 ? (
+                          <>
+                            {" "}
+                            y emitir{" "}
+                            <span className="font-bold text-purple-800">
+                              {pendingConfirm.carnetsCount} carnet(s) PVC
+                            </span>
+                          </>
+                        ) : null}
+                        .
+                      </>
+                    ) : (
+                      <>
+                        Está a punto de emitir{" "}
+                        <span className="font-bold text-purple-800">
+                          {pendingConfirm.carnetsCount} carnet(s) PVC
+                        </span>{" "}
+                        para este lote. Asegúrese de que el curso corresponda a emisión de carnet.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1463,19 +1631,31 @@ export function BatchEditModal({
                   </div>
                 )}
 
-                {pendingConfirm.carnetsCount > 0 && (
-                  <div className="border-t border-gray-200 pt-2.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 block">
-                      Emisión de Carnets PVC
-                    </span>
-                    <p className="font-bold text-purple-900">
-                      Se generarán {pendingConfirm.carnetsCount} carnet(s) nuevo(s)
-                    </p>
-                    {updates.fecha_vencimiento && (
-                      <p className="text-gray-600">
-                        Vencimiento: {formatDisplayDate(updates.fecha_vencimiento)}
+                {pendingConfirm.carnetsCount > 0 &&
+                  pendingConfirm.mode !== "delete_carnets" && (
+                    <div className="border-t border-gray-200 pt-2.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 block">
+                        Emisión de Carnets PVC
+                      </span>
+                      <p className="font-bold text-purple-900">
+                        Se generarán {pendingConfirm.carnetsCount} carnet(s) nuevo(s)
                       </p>
-                    )}
+                      {updates.fecha_vencimiento && (
+                        <p className="text-gray-600">
+                          Vencimiento: {formatDisplayDate(updates.fecha_vencimiento)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                {pendingConfirm.mode === "delete_carnets" && (
+                  <div className="border-t border-gray-200 pt-2.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-red-700 block">
+                      Eliminación Permanente (Solo TED)
+                    </span>
+                    <p className="font-bold text-red-900">
+                      Se eliminarán {pendingConfirm.carnetsCount} carnet(s) PVC
+                    </p>
                   </div>
                 )}
               </div>
@@ -1485,18 +1665,20 @@ export function BatchEditModal({
                   type="button"
                   variant="outline"
                   onClick={() => setPendingConfirm(null)}
-                  disabled={loading || generatingCarnetsDirectly}
+                  disabled={loading || generatingCarnetsDirectly || deletingCarnetsDirectly}
                   className="flex-1 h-10 rounded-xl font-semibold border-gray-300"
                 >
                   Cancelar
                 </Button>
                 <Button
                   type="button"
-                  disabled={loading || generatingCarnetsDirectly}
+                  disabled={loading || generatingCarnetsDirectly || deletingCarnetsDirectly}
                   onClick={async () => {
                     const actionMode = pendingConfirm.mode;
                     setPendingConfirm(null);
-                    if (actionMode === "direct_carnets") {
+                    if (actionMode === "delete_carnets") {
+                      await executeDeleteBatchCarnets();
+                    } else if (actionMode === "direct_carnets") {
                       await executeGenerateCarnetsDirectly();
                     } else {
                       const numericOsi = parseInt(osiNumber.replace(/[^\d]/g, ""));
@@ -1505,13 +1687,19 @@ export function BatchEditModal({
                       }
                     }
                   }}
-                  className="flex-1 h-10 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 text-white"
+                  className={`flex-1 h-10 rounded-xl font-bold text-white ${
+                    pendingConfirm.mode === "delete_carnets"
+                      ? "bg-red-600 hover:bg-red-700"
+                      : "bg-amber-600 hover:bg-amber-700"
+                  }`}
                 >
-                  {pendingConfirm.mode === "direct_carnets"
-                    ? "Sí, generar carnets"
-                    : pendingConfirm.reassignTarget
-                      ? "Sí, reasignar y actualizar"
-                      : "Sí, actualizar y generar"}
+                  {pendingConfirm.mode === "delete_carnets"
+                    ? "Sí, eliminar carnets"
+                    : pendingConfirm.mode === "direct_carnets"
+                      ? "Sí, generar carnets"
+                      : pendingConfirm.reassignTarget
+                        ? "Sí, reasignar y actualizar"
+                        : "Sí, actualizar y generar"}
                 </Button>
               </div>
             </div>
