@@ -27,6 +27,7 @@ import {
   Mail,
   MailCheck,
   MapPin,
+  Printer,
 } from "lucide-react";
 
 type LucideIcon = typeof BookOpen;
@@ -190,6 +191,7 @@ export default function CapacitacionClient({
       modules: [
         { id: "generacion-certificado", title: "Generación", icon: Award },
         { id: "gestion-certificados", title: "Gestión", icon: FileStack },
+        { id: "control-impresion", title: "Control de Impresión", icon: Printer },
         ...(isAdmin
           ? [
               { id: "visibilidad-lotes-huerfanos", title: "Lotes sin OSI en PRISMA", icon: FileStack },

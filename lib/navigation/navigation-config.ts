@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Bell,
   MapPin,
+  Printer,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -220,6 +221,13 @@ const DASHBOARD_NAV: NavItem[] = [
         icon: FileStack,
         badge: { count: 0, color: "red" },
         offlineAvailable: true,
+      },
+      {
+        id: "print-control",
+        label: "Control de Impresión",
+        href: "/dashboard/capacitacion/control-impresion",
+        icon: Printer,
+        requiresOnline: true,
       },
       {
         id: "orphan-visibility",
