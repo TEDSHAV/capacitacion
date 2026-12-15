@@ -274,6 +274,7 @@ export async function GET(
           controlNumbers,
           certificateId: cert.id,
           paperSize: snapshot.certificado?.paperSize || "half-letter-custom",
+          skipQR: isCustomCert,
         });
         const certFileName = `Certificado_${participant.idNumber}_${participant.name.replace(/\s+/g, "_")}.pdf`;
         const certArrayBuffer = await certBlob.arrayBuffer();
@@ -298,8 +299,33 @@ export async function GET(
             (cert.id_plantilla_carnet || snapshot.plantilla?.id_plantilla_carnet || shouldEmiteCarnet));
 
         if (carnetEligible && participantPassed) {
-          const { CarnetGenerator } = await import("@/lib/carnet-generator");
-          const carnetGenerator = new CarnetGenerator();
+          const activeCarnet = Array.isArray(cert.carnets)
+            ? cert.carnets.find((c: any) => c.is_active)
+            : cert.carnets?.is_active
+              ? cert.carnets
+              : null;
+
+          let carnetCustomCoords: any = null;
+          if (activeCarnet?.snapshot_contenido) {
+            try {
+              const carnetSnap =
+                typeof activeCarnet.snapshot_contenido === "string"
+                  ? JSON.parse(activeCarnet.snapshot_contenido)
+                  : activeCarnet.snapshot_contenido;
+              carnetCustomCoords = carnetSnap?.coordenadas_carnet ?? null;
+            } catch {
+              // Non-fatal
+            }
+          }
+
+          let carnetGenerator: any;
+          if (carnetCustomCoords) {
+            const { CustomCarnetGenerator } = await import("@/lib/custom-carnet-generator");
+            carnetGenerator = new CustomCarnetGenerator(carnetCustomCoords);
+          } else {
+            const { CarnetGenerator } = await import("@/lib/carnet-generator");
+            carnetGenerator = new CarnetGenerator();
+          }
 
           // Resolve carnet template: DB column first, snapshot as fallback
           let batchCarnetTemplateImage = "/templates/carnet.png";
@@ -332,15 +358,11 @@ export async function GET(
               titulo_curso:
                 // Prefer the stored carnet title (from the carnets row or snapshot),
                 // then fall back to the certificate title.
-                (Array.isArray(cert.carnets)
-                  ? cert.carnets.find((c: any) => c.is_active)?.titulo_curso
-                  : cert.carnets?.titulo_curso) ||
+                activeCarnet?.titulo_curso ||
                 snapshot.certificado_detalles?.carnet_title ||
                 certData.certificate_title,
               subtitulo_curso:
-                (Array.isArray(cert.carnets)
-                  ? cert.carnets.find((c: any) => c.is_active)?.subtitulo_curso
-                  : cert.carnets?.subtitulo_curso) ||
+                activeCarnet?.subtitulo_curso ||
                 snapshot.certificado_detalles?.carnet_subtitle ||
                 certData.certificate_subtitle ||
                 null,

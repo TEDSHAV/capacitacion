@@ -6,9 +6,13 @@ import {
   setOrphanBatchVisibility,
   getSedesForEmpresa,
   assignSedeToOrphanBatch,
+  getCatalogoCoursesForOrphanBatch,
+  assignCourseToOrphanBatch,
 } from "@/app/actions/cliente-portal";
-import type { OrphanBatchSummary, EmpresaSedeOption } from "@/types";
-import { Loader2, Eye, EyeOff, RefreshCw, FileStack, AlertCircle, Search, MapPin, ChevronDown } from "lucide-react";
+import type { OrphanBatchSummary, EmpresaSedeOption, CatalogoCourseOption } from "@/types";
+import { Loader2, Eye, EyeOff, RefreshCw, FileStack, AlertCircle, Search, MapPin, ChevronDown, BookOpen, Archive } from "lucide-react";
+
+type OrphanFilterMode = "all" | "legacy" | "no_course" | "no_sede";
 
 export function OrphanBatchesClient() {
   const [batches, setBatches] = useState<OrphanBatchSummary[]>([]);
@@ -17,6 +21,7 @@ export function OrphanBatchesClient() {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterMode, setFilterMode] = useState<OrphanFilterMode>("all");
 
   // Per-row sede dropdown state: which nro_osi is currently open
   const [openSedeNro, setOpenSedeNro] = useState<number | null>(null);
@@ -25,6 +30,13 @@ export function OrphanBatchesClient() {
   const [sedesLoading, setSedesLoading] = useState(false);
   // Which nro_osi is currently saving a sede change
   const [savingSedeNro, setSavingSedeNro] = useState<number | null>(null);
+
+  // Per-row course dropdown state
+  const [openCourseNro, setOpenCourseNro] = useState<number | null>(null);
+  const [allCourses, setAllCourses] = useState<CatalogoCourseOption[] | null>(null);
+  const [coursesLoading, setCoursesLoading] = useState(false);
+  const [courseSearch, setCourseSearch] = useState("");
+  const [savingCourseNro, setSavingCourseNro] = useState<number | null>(null);
 
   const fetchBatches = useCallback(async () => {
     setLoading(true);
@@ -136,6 +148,79 @@ export function OrphanBatchesClient() {
     [sedesForRow],
   );
 
+  const handleOpenCourseDropdown = useCallback(
+    async (batch: OrphanBatchSummary) => {
+      if (openCourseNro === batch.nro_osi) {
+        setOpenCourseNro(null);
+        setCourseSearch("");
+        return;
+      }
+      setOpenSedeNro(null);
+      setOpenCourseNro(batch.nro_osi);
+      setCourseSearch("");
+      if (allCourses === null) {
+        setCoursesLoading(true);
+        try {
+          const result = await getCatalogoCoursesForOrphanBatch();
+          if (result.error) {
+            setError(result.error);
+          } else {
+            setAllCourses(result.data || []);
+          }
+        } catch (err) {
+          setError("Error al cargar el catálogo de cursos");
+          console.error(err);
+        } finally {
+          setCoursesLoading(false);
+        }
+      }
+    },
+    [openCourseNro, allCourses],
+  );
+
+  const handleAssignCourse = useCallback(
+    async (nroOsi: number, courseId: number | null) => {
+      setSavingCourseNro(nroOsi);
+      setOpenCourseNro(null);
+      setCourseSearch("");
+      try {
+        const result = await assignCourseToOrphanBatch(nroOsi, courseId);
+        if (result.success) {
+          const courseName =
+            courseId === null
+              ? null
+              : allCourses?.find((c) => c.id === courseId)?.nombre ?? null;
+          setBatches((prev) =>
+            prev.map((b) =>
+              b.nro_osi === nroOsi
+                ? {
+                    ...b,
+                    current_course_id: courseId,
+                    course_name: courseName ?? b.course_name,
+                  }
+                : b,
+            ),
+          );
+        } else {
+          setError(result.error || "Error al asignar el curso");
+        }
+      } catch (err) {
+        setError("Error inesperado");
+        console.error(err);
+      } finally {
+        setSavingCourseNro(null);
+      }
+    },
+    [allCourses],
+  );
+
+  const filteredCourseOptions = useMemo(() => {
+    if (!allCourses) return [];
+    const q = courseSearch.trim().toLowerCase();
+    if (!q) return allCourses;
+    return allCourses.filter((c) => c.nombre.toLowerCase().includes(q));
+  }, [allCourses, courseSearch]);
+
   const formatDate = (dateString: string) => {
     if (!dateString) return "N/A";
     const date = dateString.includes("T")
@@ -144,16 +229,33 @@ export function OrphanBatchesClient() {
     return date.toLocaleDateString("es-ES");
   };
 
-  // Filter batches by company name or nro_osi
+  const counts = useMemo(() => {
+    let legacy = 0;
+    let noCourse = 0;
+    let noSede = 0;
+    for (const b of batches) {
+      if (b.is_legacy) legacy++;
+      if (b.current_course_id === null) noCourse++;
+      if (b.current_sede_id === null) noSede++;
+    }
+    return { total: batches.length, legacy, noCourse, noSede };
+  }, [batches]);
+
+  // Filter batches by mode + search query
   const filteredBatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return batches;
-    return batches.filter(
-      (b) =>
+    return batches.filter((b) => {
+      if (filterMode === "legacy" && !b.is_legacy) return false;
+      if (filterMode === "no_course" && b.current_course_id !== null) return false;
+      if (filterMode === "no_sede" && b.current_sede_id !== null) return false;
+      if (!q) return true;
+      return (
         b.company_name.toLowerCase().includes(q) ||
-        String(b.nro_osi).includes(q),
-    );
-  }, [batches, searchQuery]);
+        b.course_name.toLowerCase().includes(q) ||
+        String(b.nro_osi).includes(q)
+      );
+    });
+  }, [batches, filterMode, searchQuery]);
 
   return (
     <div className="p-6 space-y-6">
@@ -198,20 +300,71 @@ export function OrphanBatchesClient() {
 
       {batches.length > 0 && (
         <>
-          {/* Search bar */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 max-w-md">
+          {/* Search bar & filter pills */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[240px] max-w-md">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar por empresa o nro OSI..."
+                placeholder="Buscar por empresa, curso o nro OSI..."
                 className="w-full pl-9 pr-4 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
             </div>
-            <span className="text-sm text-gray-500">
-              {filteredBatches.length} de {batches.length} lote(s)
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFilterMode("all")}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                  filterMode === "all"
+                    ? "bg-gray-900 text-white border-gray-900"
+                    : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                Todos ({counts.total})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode("legacy")}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                  filterMode === "legacy"
+                    ? "bg-indigo-600 text-white border-indigo-600"
+                    : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
+                }`}
+              >
+                <Archive className="w-3 h-3" />
+                Legacy ({counts.legacy})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode("no_course")}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                  filterMode === "no_course"
+                    ? "bg-amber-600 text-white border-amber-600"
+                    : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                }`}
+              >
+                <BookOpen className="w-3 h-3" />
+                Sin curso ({counts.noCourse})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilterMode("no_sede")}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                  filterMode === "no_sede"
+                    ? "bg-amber-600 text-white border-amber-600"
+                    : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                <MapPin className="w-3 h-3" />
+                Sin sede ({counts.noSede})
+              </button>
+            </div>
+
+            <span className="text-sm text-gray-500 ml-auto">
+              Mostrando {filteredBatches.length} de {batches.length} lote(s)
             </span>
           </div>
 
@@ -249,10 +402,96 @@ export function OrphanBatchesClient() {
                 {filteredBatches.map((batch) => (
                   <tr key={batch.nro_osi} className="hover:bg-gray-50 align-top">
                     <td className="px-4 py-3 text-sm font-medium text-gray-900">
-                      {batch.nro_osi}
+                      <div className="flex flex-col items-start gap-1">
+                        <span>{batch.nro_osi}</span>
+                        {batch.is_legacy && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-indigo-100 text-indigo-700">
+                            <Archive className="w-2.5 h-2.5" />
+                            Legacy
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-700">
-                      {batch.course_name}
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="font-medium text-gray-800">{batch.course_name}</span>
+                        {batch.current_course_id === null && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800">
+                            Sin vincular al catálogo
+                          </span>
+                        )}
+                        <div className="relative mt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCourseDropdown(batch)}
+                            disabled={savingCourseNro === batch.nro_osi}
+                            className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-800 disabled:opacity-40 transition-colors"
+                            title="Vincular o cambiar curso del catálogo"
+                          >
+                            {savingCourseNro === batch.nro_osi ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                            {batch.current_course_id === null ? "Vincular curso" : "Cambiar curso"}
+                          </button>
+                          {openCourseNro === batch.nro_osi && (
+                            <div className="absolute z-20 mt-1 left-0 w-72 bg-white border border-gray-200 rounded-md shadow-lg overflow-hidden">
+                              <div className="p-2 border-b border-gray-100">
+                                <input
+                                  type="text"
+                                  value={courseSearch}
+                                  onChange={(e) => setCourseSearch(e.target.value)}
+                                  placeholder="Buscar curso..."
+                                  autoFocus
+                                  className="w-full px-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                />
+                              </div>
+                              <div className="max-h-60 overflow-auto">
+                                {coursesLoading ? (
+                                  <div className="px-3 py-2 text-xs text-gray-500 flex items-center gap-2">
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    Cargando cursos...
+                                  </div>
+                                ) : (
+                                  <>
+                                    {batch.current_course_id !== null && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAssignCourse(batch.nro_osi, null)}
+                                        className="block w-full text-left px-3 py-2 text-xs text-red-600 bg-white hover:bg-red-50 border-b border-gray-100"
+                                      >
+                                        Desvincular curso
+                                      </button>
+                                    )}
+                                    {filteredCourseOptions.length === 0 ? (
+                                      <div className="px-3 py-2 text-xs text-gray-500">
+                                        Sin coincidencias
+                                      </div>
+                                    ) : (
+                                      filteredCourseOptions.map((course) => (
+                                        <button
+                                          key={course.id}
+                                          type="button"
+                                          onClick={() => handleAssignCourse(batch.nro_osi, course.id)}
+                                          className={`block w-full text-left px-3 py-2 text-xs hover:bg-gray-50 ${
+                                            course.id === batch.current_course_id
+                                              ? "font-semibold text-green-700 bg-green-50"
+                                              : "text-gray-700 bg-white"
+                                          }`}
+                                        >
+                                          {course.nombre}
+                                          {course.id === batch.current_course_id && " ✓"}
+                                        </button>
+                                      ))
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-700">
                       {batch.company_name}
@@ -377,21 +616,23 @@ export function OrphanBatchesClient() {
             </table>
           </div>
 
-          {filteredBatches.length === 0 && searchQuery && (
+          {filteredBatches.length === 0 && (searchQuery || filterMode !== "all") && (
             <div className="text-center py-8 text-gray-500 text-sm">
-              No se encontraron lotes que coincidan con "{searchQuery}".
+              No se encontraron lotes con los filtros actuales.
             </div>
           )}
         </>
       )}
 
-      {/* Click-away overlay to close the sede dropdown */}
-      {openSedeNro !== null && (
+      {/* Click-away overlay to close open dropdowns */}
+      {(openSedeNro !== null || openCourseNro !== null) && (
         <div
           className="fixed inset-0 z-10"
           onClick={() => {
             setOpenSedeNro(null);
             setSedesForRow([]);
+            setOpenCourseNro(null);
+            setCourseSearch("");
           }}
         />
       )}

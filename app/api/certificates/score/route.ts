@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/utils/supabase/server";
+import { createAdminClient, createClient } from "@/utils/supabase/server";
 
 /**
  * POST /api/certificates/score
@@ -33,12 +33,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let actorUserId: string | null = null;
+    try {
+      const supabase = await createClient();
+      const { data } = await supabase.auth.getUser();
+      actorUserId = data.user?.id ?? null;
+    } catch {
+      actorUserId = null;
+    }
+
     const admin = await createAdminClient();
 
     // Update the certificate score (idempotent set operation)
     const { error } = await admin
       .from("certificados")
-      .update({ calificacion: newScore })
+      .update({
+        calificacion: newScore,
+        updated_by: actorUserId,
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", certificateId);
 
     if (error) {

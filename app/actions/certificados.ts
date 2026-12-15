@@ -2,7 +2,7 @@
 
 import { cache } from "react";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { toTitleCase } from "@/utils/string-utils";
 
 import {
@@ -11,6 +11,8 @@ import {
   CertificateParticipant,
   CertificateFilters,
   CertificateSearchResult,
+  CertificateAuditLogEntry,
+  CertificateAuditAction,
   BatchUpdateData,
   BatchUpdateResult,
 } from "@/types";
@@ -59,6 +61,8 @@ export interface CertificateRecord {
   nro_control?: number;
 
   uso_portal_facilitador?: boolean | null;
+
+  created_by?: string | null;
 }
 
 export interface CertificateWithNumbers {
@@ -141,6 +145,11 @@ export async function saveCertificatesToDatabase(
     const afterFetchTime = Date.now();
 
     const supabase = await createClient();
+
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     const osiData = updatedCertificateData.osi_data;
     if (!osiData || !certificateData.course_topic_data) {
@@ -264,11 +273,11 @@ export async function saveCertificatesToDatabase(
         .single();
 
       if (configData && !configError) {
-        // Check for the absolute LAST certificate created
+        // Check for the absolute LAST certificate by highest nro_control
         const { data: lastCert, error: lastCertError } = await supabase
           .from("certificados")
           .select("nro_libro, nro_hoja, nro_linea, nro_control")
-          .order("id", { ascending: false })
+          .order("nro_control", { ascending: false })
           .limit(1)
           .maybeSingle();
 
@@ -435,6 +444,8 @@ export async function saveCertificatesToDatabase(
 
         uso_portal_facilitador:
           updatedCertificateData.uso_verificacion_facilitador ?? null,
+
+        created_by: actorUserId,
       };
 
 
@@ -1476,7 +1487,7 @@ export async function getCertificatesByOSIAction(osiId: string | number) {
         participantes_certificados(*),
         catalogo_servicios(nombre, emite_carnet),
         empresas(razon_social),
-        carnets(id, is_active, titulo_curso, subtitulo_curso)
+        carnets(id, is_active, titulo_curso, subtitulo_curso, snapshot_contenido)
       `,
       )
       .eq("is_active", true);
@@ -2015,6 +2026,10 @@ export async function updateCertificateAction(
 ) {
   try {
     const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     // 1. Get existing certificate to keep control numbers and fallback signature data
     const { data: existingCert, error: getError } = await supabase
@@ -2129,6 +2144,8 @@ export async function updateCertificateAction(
           certificateData.uso_verificacion_facilitador === undefined
             ? undefined
             : certificateData.uso_verificacion_facilitador,
+        updated_by: actorUserId,
+        updated_at: new Date().toISOString(),
       })
       .eq("id", certificateId);
 
@@ -2305,6 +2322,10 @@ export async function updateCertificateScoreAction(
     }
 
     const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     // 1. Fetch existing snapshot to patch score fields
     const { data: existingCert, error: getError } = await supabase
@@ -2343,6 +2364,8 @@ export async function updateCertificateScoreAction(
       .from("certificados")
       .update({
         calificacion: roundedScore,
+        updated_by: actorUserId,
+        updated_at: new Date().toISOString(),
         ...(finalSnapshot !== existingCert.snapshot_contenido
           ? { snapshot_contenido: finalSnapshot }
           : {}),
@@ -2425,6 +2448,10 @@ export async function getCertificatesForManagement(
         id,
         uuid,
         calificacion,
+        created_at,
+        created_by,
+        updated_at,
+        updated_by,
         fecha_emision,
         fecha_vencimiento,
         nro_osi,
@@ -3198,6 +3225,10 @@ export async function batchUpdateCertificatesAction(
 ): Promise<BatchUpdateResult> {
   try {
     const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     let query = supabase
       .from("certificados")
@@ -3428,6 +3459,8 @@ export async function batchUpdateCertificatesAction(
 
         // 3. Update certificate record — skip if nothing changed
         if (Object.keys(dbUpdate).length > 0) {
+          dbUpdate.updated_by = actorUserId;
+          dbUpdate.updated_at = new Date().toISOString();
           const { error: updateError } = await supabase
             .from("certificados")
             .update(dbUpdate)
@@ -3651,6 +3684,8 @@ export async function anularCertificateAction(
         motivo_anulacion: trimmedMotivo,
         anulado_por: anuladoPor,
         fecha_anulacion: ahora,
+        updated_by: anuladoPor,
+        updated_at: ahora,
       })
       .eq("id", certificateId)
       .eq("is_active", true)
@@ -3681,6 +3716,8 @@ export async function anularCertificateAction(
         motivo_anulacion: trimmedMotivo,
         anulado_por: anuladoPor,
         fecha_anulacion: ahora,
+        updated_by: anuladoPor,
+        updated_at: ahora,
       })
       .eq("id_certificado", certificateId)
       .eq("is_active", true)
@@ -3728,6 +3765,10 @@ export async function reactivarCertificateAction(
 ): Promise<AnularResult> {
   try {
     const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     // 1. Reactivar el certificado (solo si está inactivo/anulado)
     const { data: certUpdate, error: certError } = await supabase
@@ -3737,6 +3778,8 @@ export async function reactivarCertificateAction(
         motivo_anulacion: null,
         anulado_por: null,
         fecha_anulacion: null,
+        updated_by: actorUserId,
+        updated_at: new Date().toISOString(),
       })
       .eq("id", certificateId)
       .eq("is_active", false)
@@ -3861,6 +3904,128 @@ export async function searchParticipantsForFilters(
   } catch (err) {
     console.error("Unexpected error searching participants:", err);
     return [];
+  }
+}
+
+async function resolveUsuarioNamesByAuthIds(
+  authIds: string[],
+): Promise<Record<string, string | null>> {
+  if (authIds.length === 0) return {};
+  try {
+    const admin = await createAdminClient();
+    const { data, error } = await admin
+      .from("usuarios")
+      .select("id_auth, nombre")
+      .in("id_auth", authIds);
+    if (error || !data) return {};
+    const map: Record<string, string | null> = {};
+    for (const u of data) {
+      if (u.id_auth) map[u.id_auth] = u.nombre ?? null;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Fetch certificate audit log entries (creations, edits, annulments,
+ * reactivations, and hard deletions) with resolved user names.
+ */
+export async function getCertificateAuditLogsAction(options?: {
+  certificateId?: number;
+  action?: CertificateAuditAction | "all";
+  limit?: number;
+}): Promise<{
+  success: boolean;
+  data?: CertificateAuditLogEntry[];
+  error?: string;
+}> {
+  try {
+    const admin = await createAdminClient();
+    const limit = Math.min(Math.max(options?.limit ?? 100, 1), 300);
+
+    let query = admin
+      .from("certificados_audit_log")
+      .select("id, certificate_id, nro_osi, nro_control, action, actor_id, created_at, details")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(limit);
+
+    if (options?.certificateId) {
+      query = query.eq("certificate_id", options.certificateId);
+    }
+    if (options?.action && options.action !== "all") {
+      query = query.eq("action", options.action);
+    }
+
+    const { data: logs, error } = await query;
+    if (error) {
+      console.error("Error fetching certificados_audit_log:", error);
+      return { success: false, error: error.message };
+    }
+
+    const rows = logs || [];
+    const actorIds = Array.from(
+      new Set(rows.map((r) => r.actor_id).filter((id): id is string => Boolean(id))),
+    );
+    const certIds = Array.from(
+      new Set(rows.map((r) => r.certificate_id).filter((id): id is number => id != null)),
+    );
+
+    const [userNameMap, certMetaRes] = await Promise.all([
+      resolveUsuarioNamesByAuthIds(actorIds),
+      certIds.length > 0
+        ? admin
+            .from("certificados")
+            .select(
+              "id, participantes_certificados(nombre), catalogo_servicios(nombre)",
+            )
+            .in("id", certIds)
+        : Promise.resolve({ data: [] as any[], error: null }),
+    ]);
+
+    const certMetaMap = new Map<
+      number,
+      { participantName: string | null; courseName: string | null }
+    >();
+    for (const c of certMetaRes.data || []) {
+      const part = Array.isArray(c.participantes_certificados)
+        ? c.participantes_certificados[0]
+        : c.participantes_certificados;
+      const curso = Array.isArray(c.catalogo_servicios)
+        ? c.catalogo_servicios[0]
+        : c.catalogo_servicios;
+      certMetaMap.set(c.id, {
+        participantName: part?.nombre ?? null,
+        courseName: curso?.nombre ?? null,
+      });
+    }
+
+    const entries: CertificateAuditLogEntry[] = rows.map((r) => {
+      const meta = r.certificate_id ? certMetaMap.get(r.certificate_id) : undefined;
+      return {
+        id: r.id as number,
+        certificate_id: (r.certificate_id as number | null) ?? null,
+        nro_osi: (r.nro_osi as number | null) ?? null,
+        nro_control: (r.nro_control as number | null) ?? null,
+        action: r.action as CertificateAuditAction,
+        actor_id: (r.actor_id as string | null) ?? null,
+        actor_name: r.actor_id ? (userNameMap[r.actor_id] ?? null) : null,
+        created_at: r.created_at as string,
+        details: (r.details as Record<string, unknown> | null) ?? null,
+        participant_name: meta?.participantName ?? null,
+        course_name: meta?.courseName ?? null,
+      };
+    });
+
+    return { success: true, data: entries };
+  } catch (err) {
+    console.error("Unexpected error in getCertificateAuditLogsAction:", err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Error desconocido",
+    };
   }
 }
 

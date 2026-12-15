@@ -50,12 +50,12 @@ export const DEFAULT_CERT_COORDINATES: CertCoordinateConfig = {
 };
 
 export const DEFAULT_CARNET_COORDINATES: CarnetCoordinateConfig = {
-  participantName: { x: 3, y: 32, fontSize: 8 },
-  participantId: { x: 3, y: 37, fontSize: 8 },
+  participantName: { x: 3, y: 30, fontSize: 8 },
+  participantId: { x: 3, y: 35, fontSize: 8 },
   courseTitle: { x: 33, y: 21, maxWidth: 60, fontSize: 8 },
   subtitle: { x: 33, y: 25, maxWidth: 50, fontSize: 6 },
-  emissionDate: { x: 3, y: 42, fontSize: 8 },
-  expirationDate: { x: 50, y: 42, fontSize: 8 },
+  emissionDate: { x: 3, y: 40, fontSize: 8 },
+  expirationDate: { x: 3, y: 44.5, fontSize: 8 },
   controlNumber: { x: 64.5, y: 14, fontSize: 6 },
   qr: { x: 64.5, y: 15, size: 17.5 },
 };

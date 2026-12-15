@@ -135,6 +135,10 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     const {
       id_participante,
@@ -195,6 +199,7 @@ export async function POST(request: NextRequest) {
         id_ciudad: resolvedCiudadId,
         nro_osi: nro_osi || null,
         is_active: true,
+        created_by: actorUserId,
       })
       .select()
       .single();

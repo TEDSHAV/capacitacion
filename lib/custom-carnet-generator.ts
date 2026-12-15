@@ -209,20 +209,36 @@ export class CustomCarnetGenerator {
     }
   }
 
+  private safeFormatDate(rawDate?: string | null): string {
+    if (!rawDate) return "";
+    try {
+      const cleanDate = rawDate.split("T")[0];
+      const [year, month, day] = cleanDate.split("-");
+      if (year && month && day) {
+        return `${day.padStart(2, "0")}/${month.padStart(2, "0")}/${year}`;
+      }
+      const d = new Date(rawDate);
+      return isNaN(d.getTime()) ? rawDate : d.toLocaleDateString("es-VE");
+    } catch {
+      return rawDate;
+    }
+  }
+
   private async addDates(pdf: jsPDF, carnetData: CarnetGeneration): Promise<void> {
     const c = this.coords;
-    pdf.setFontSize(8);
     pdf.setFont("helvetica", "bold");
-    const emissionDate = new Date(carnetData.fecha_emision + "T12:00:00").toLocaleDateString("es-VE");
+    pdf.setFontSize(c.emissionDate.fontSize || 8);
+    const emissionDate = this.safeFormatDate(carnetData.fecha_emision);
     pdf.text("Emisión: ", c.emissionDate.x, c.emissionDate.y);
-    pdf.text(emissionDate, c.emissionDate.x + 12, c.emissionDate.y);
+    pdf.text(emissionDate, c.emissionDate.x + 13, c.emissionDate.y);
 
     if (carnetData.fecha_vencimiento) {
-      const expirationDate = new Date(carnetData.fecha_vencimiento + "T12:00:00").toLocaleDateString("es-VE");
+      pdf.setFontSize(c.expirationDate.fontSize || 8);
+      const expirationDate = this.safeFormatDate(carnetData.fecha_vencimiento);
       pdf.setTextColor(255, 0, 0);
       pdf.text("Vencimiento: ", c.expirationDate.x, c.expirationDate.y);
       pdf.setTextColor(0, 0, 0);
-      pdf.text(expirationDate, c.expirationDate.x + 20, c.expirationDate.y);
+      pdf.text(expirationDate, c.expirationDate.x + 19, c.expirationDate.y);
     }
   }
 

@@ -27,6 +27,7 @@ import type {
   HiddenBatchSummary,
   OrphanBatchSummary,
   EmpresaSedeOption,
+  CatalogoCourseOption,
   ClienteServicioTecnicoRow,
   ClienteServiciosTecnicosFilters,
   ServicioTecnicoModulo,
@@ -1046,8 +1047,8 @@ export async function getClienteRecentBatches(
   let batchQuery = supabase
     .from("certificados")
     .select(
-      `id, nro_osi, fecha_emision, id_curso, id_ciudad, id_sede,
-       catalogo_servicios!inner(nombre),
+      `id, nro_osi, fecha_emision, id_curso, id_ciudad, id_sede, snapshot_contenido,
+       catalogo_servicios!left(nombre),
        cat_ciudades!left(id, nombre_ciudad),
        empresa_sedes!left(id, nombre_sede)`,
     )
@@ -1083,10 +1084,11 @@ export async function getClienteRecentBatches(
     if (!batchMap.has(nroOsi)) {
       const courseInfo = row.catalogo_servicios as unknown as {
         nombre: string;
-      };
+      } | null;
+      const courseNombre = extractCourseName(courseInfo?.nombre, row.snapshot_contenido);
       batchMap.set(nroOsi, {
         nro_osi: nroOsi,
-        course_name: courseInfo?.nombre || "N/A",
+        course_name: courseNombre || "N/A",
         fecha_emision: row.fecha_emision || "",
         participant_count: 0,
         certificate_ids: [],
@@ -1655,7 +1657,7 @@ export async function getOrphanCertificateBatches(): Promise<{
         const { data: chunkData, error: chunkError } = await supabase
           .from("certificados")
           .select(
-            `id, nro_osi, fecha_emision, id_curso, snapshot_contenido, id_empresa, is_active, id_sede,
+            `id, nro_osi, fecha_emision, id_curso, snapshot_contenido, id_empresa, is_active, id_sede, id_plantilla_certificado,
              catalogo_servicios!left(nombre),
              empresas!left(razon_social),
              empresa_sedes!left(id, nombre_sede)`,
@@ -1698,24 +1700,40 @@ export async function getOrphanCertificateBatches(): Promise<{
       const nroOsi = row.nro_osi as number;
       if (nroOsi == null) continue;
 
+      let parsedSnap: Record<string, unknown> | null = null;
+      if (row.snapshot_contenido) {
+        try {
+          parsedSnap =
+            typeof row.snapshot_contenido === "string"
+              ? JSON.parse(row.snapshot_contenido)
+              : (row.snapshot_contenido as Record<string, unknown>);
+        } catch {
+          // ignore parse errors
+        }
+      }
+
+      const metadatos = parsedSnap?.metadatos as Record<string, unknown> | undefined;
+      const rowIsLegacy =
+        row.id_plantilla_certificado === 5 ||
+        metadatos?.source === "bsd_edukairos_import";
+
       if (!orphanMap.has(nroOsi)) {
         const courseInfo = row.catalogo_servicios as unknown as { nombre: string } | null;
         const companyInfo = row.empresas as unknown as { razon_social: string } | null;
         const sedeInfo = row.empresa_sedes as unknown as { id: number; nombre_sede: string } | null;
         let courseNombre = courseInfo?.nombre || "";
-        if (!courseNombre && row.snapshot_contenido) {
-          try {
-            const snapshot = typeof row.snapshot_contenido === "string"
-              ? JSON.parse(row.snapshot_contenido)
-              : row.snapshot_contenido;
-            courseNombre = snapshot?.certificado_detalles?.title || snapshot?.curso?.name || "N/A";
-          } catch {
-            // ignore parse errors
-          }
+        if (!courseNombre && parsedSnap) {
+          const detalles = parsedSnap.certificado_detalles as Record<string, unknown> | undefined;
+          const cursoSnap = parsedSnap.curso as Record<string, unknown> | undefined;
+          courseNombre =
+            (detalles?.title as string) ||
+            (cursoSnap?.name as string) ||
+            "N/A";
         }
         orphanMap.set(nroOsi, {
           nro_osi: nroOsi,
           course_name: courseNombre || "N/A",
+          current_course_id: (row.id_curso as number) ?? null,
           fecha_emision: (row.fecha_emision as string) || "",
           participant_count: 0,
           company_name: companyInfo?.razon_social || "N/A",
@@ -1723,7 +1741,10 @@ export async function getOrphanCertificateBatches(): Promise<{
           current_sede_id: sedeInfo?.id ?? null,
           current_sede_name: sedeInfo?.nombre_sede ?? null,
           visible: visMap.get(nroOsi) ?? false,
+          is_legacy: rowIsLegacy,
         });
+      } else if (rowIsLegacy) {
+        orphanMap.get(nroOsi)!.is_legacy = true;
       }
 
       orphanMap.get(nroOsi)!.participant_count++;
@@ -1855,6 +1876,9 @@ export async function assignSedeToOrphanBatch(
     return { success: false, error: "ID de sede inválido" };
   }
   try {
+    const supabase = await createClient();
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
     const admin = await createAdminClient();
 
     // Validate sede belongs to the company of the batch (if a sede is set).
@@ -1884,7 +1908,11 @@ export async function assignSedeToOrphanBatch(
 
     const { error } = await admin
       .from("certificados")
-      .update({ id_sede: sedeId })
+      .update({
+        id_sede: sedeId,
+        updated_by: actorUserId,
+        updated_at: new Date().toISOString(),
+      })
       .eq("nro_osi", nroOsi);
 
     if (error) {
@@ -1895,6 +1923,84 @@ export async function assignSedeToOrphanBatch(
     return { success: true };
   } catch (err) {
     console.error("Unexpected error in assignSedeToOrphanBatch:", err);
+    return { success: false, error: "Error inesperado" };
+  }
+}
+
+/**
+ * Fetch catalog courses for the orphan-batch course selector.
+ */
+export async function getCatalogoCoursesForOrphanBatch(): Promise<{
+  data?: CatalogoCourseOption[];
+  error?: string;
+}> {
+  try {
+    const supabase = await createAdminClient();
+    const { data, error } = await supabase
+      .from("catalogo_servicios")
+      .select("id, nombre")
+      .order("nombre", { ascending: true });
+    if (error) {
+      console.error("Error fetching catalogo_servicios:", error);
+      return { error: error.message };
+    }
+    return { data: (data ?? []) as CatalogoCourseOption[] };
+  } catch (err) {
+    console.error("Unexpected error in getCatalogoCoursesForOrphanBatch:", err);
+    return { error: "Error inesperado" };
+  }
+}
+
+/**
+ * Assign (or clear) a catalog course on all certificates (and linked carnets)
+ * in an orphan batch. Updates `certificados.id_curso` for every row matching
+ * `nro_osi = nroOsi` and syncs `carnets.id_curso` for their linked carnets.
+ */
+export async function assignCourseToOrphanBatch(
+  nroOsi: number,
+  courseId: number | null,
+): Promise<{ success: boolean; error?: string }> {
+  if (!Number.isFinite(nroOsi) || nroOsi <= 0) {
+    return { success: false, error: "Nro OSI inválido" };
+  }
+  if (courseId !== null && (!Number.isFinite(courseId) || courseId <= 0)) {
+    return { success: false, error: "ID de curso inválido" };
+  }
+  try {
+    const supabase = await createClient();
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
+    const admin = await createAdminClient();
+
+    const { data: certRows, error: certUpdateError } = await admin
+      .from("certificados")
+      .update({
+        id_curso: courseId,
+        updated_by: actorUserId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("nro_osi", nroOsi)
+      .select("id");
+
+    if (certUpdateError) {
+      console.error("Error assigning course to orphan batch:", certUpdateError);
+      return { success: false, error: "Error al asignar el curso" };
+    }
+
+    const certIds = (certRows || []).map((r) => r.id as number).filter(Boolean);
+    if (certIds.length > 0) {
+      const { error: carnetUpdateError } = await admin
+        .from("carnets")
+        .update({ id_curso: courseId })
+        .in("id_certificado", certIds);
+      if (carnetUpdateError) {
+        console.warn("Non-fatal: failed syncing carnets.id_curso:", carnetUpdateError);
+      }
+    }
+
+    return { success: true };
+  } catch (err) {
+    console.error("Unexpected error in assignCourseToOrphanBatch:", err);
     return { success: false, error: "Error inesperado" };
   }
 }

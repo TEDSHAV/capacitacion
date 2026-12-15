@@ -1324,6 +1324,12 @@ export interface CertificateManagement {
   id: number;
   uuid?: string | null;
   anulado_por: string | null;
+  created_by?: string | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
+  created_by_name?: string | null;
+  updated_by_name?: string | null;
+  anulado_por_name?: string | null;
   calificacion: number;
   created_at: string | null;
   fecha_anulacion: string | null;
@@ -1421,6 +1427,27 @@ export interface CertificateSearchResult {
   certificates: CertificateManagement[];
   totalCount: number;
   metrics?: CertificateMetrics;
+}
+
+export type CertificateAuditAction =
+  | "created"
+  | "updated"
+  | "annulled"
+  | "reactivated"
+  | "deleted";
+
+export interface CertificateAuditLogEntry {
+  id: number;
+  certificate_id: number | null;
+  nro_osi: number | null;
+  nro_control: number | null;
+  action: CertificateAuditAction;
+  actor_id: string | null;
+  actor_name: string | null;
+  created_at: string;
+  details: Record<string, unknown> | null;
+  participant_name?: string | null;
+  course_name?: string | null;
 }
 
 // Carnet System Types
@@ -2002,6 +2029,7 @@ export interface HiddenBatchSummary {
 export interface OrphanBatchSummary {
   nro_osi: number;
   course_name: string;
+  current_course_id: number | null;
   fecha_emision: string;
   participant_count: number;
   company_name: string;
@@ -2009,11 +2037,17 @@ export interface OrphanBatchSummary {
   current_sede_id: number | null;
   current_sede_name: string | null;
   visible: boolean;
+  is_legacy: boolean;
 }
 
 export interface EmpresaSedeOption {
   id: number;
   nombre_sede: string;
+}
+
+export interface CatalogoCourseOption {
+  id: number;
+  nombre: string;
 }
 
 export interface ClienteCertificateRow {

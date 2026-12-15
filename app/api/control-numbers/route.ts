@@ -5,11 +5,11 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = await createClient();
     
-    // Get the last certificate to determine next numbers
+    // Get the last certificate by highest control number to determine next numbers
     const { data: lastCertificate, error: lastError } = await supabase
       .from('certificados')
       .select('nro_libro, nro_hoja, nro_linea, nro_control')
-      .order('created_at', { ascending: false })
+      .order('nro_control', { ascending: false })
       .limit(1)
       .single();
 

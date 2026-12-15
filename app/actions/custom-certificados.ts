@@ -28,6 +28,7 @@ export interface CustomCertificateRecord {
   nro_hoja?: number;
   nro_linea?: number;
   nro_control?: number;
+  created_by?: string | null;
 }
 
 export interface CustomCertificateWithNumbers {
@@ -266,6 +267,10 @@ export async function saveCustomCertificatesToDatabase(
     }
 
     const supabase = await createClient();
+    const {
+      data: { user: authUser },
+    } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
 
     const osiData = updatedCertificateData.osi_data;
     if (!osiData || !certificateData.course_topic_data) {
@@ -391,6 +396,7 @@ export async function saveCustomCertificatesToDatabase(
         nro_hoja: currentControlNumbers.nro_hoja,
         nro_linea: currentControlNumbers.nro_linea,
         nro_control: currentControlNumbers.nro_control,
+        created_by: actorUserId,
       };
 
       if (!certificateRecord.id_participante) {

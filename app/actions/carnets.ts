@@ -1640,6 +1640,9 @@ export async function deleteCarnetsForBatchAction(
       };
     }
 
+    const supabase = await createClient();
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
     const admin = await createAdminClient();
 
     let query = admin
@@ -1733,6 +1736,8 @@ export async function deleteCarnetsForBatchAction(
           );
           const updatePayload: Record<string, unknown> = {
             fecha_vencimiento: null,
+            updated_by: actorUserId,
+            updated_at: new Date().toISOString(),
           };
           if (updatedSnapshot !== null) {
             updatePayload.snapshot_contenido = updatedSnapshot;
@@ -1809,6 +1814,9 @@ export async function deleteSingleCarnetAction(
       };
     }
 
+    const supabase = await createClient();
+    const { data: { user: authUser } } = await supabase.auth.getUser();
+    const actorUserId = authUser?.id ?? null;
     const admin = await createAdminClient();
 
     const { data: cert, error: certError } = await admin
@@ -1849,6 +1857,8 @@ export async function deleteSingleCarnetAction(
     );
     const updatePayload: Record<string, unknown> = {
       fecha_vencimiento: null,
+      updated_by: actorUserId,
+      updated_at: new Date().toISOString(),
     };
     if (updatedSnapshot !== null) {
       updatePayload.snapshot_contenido = updatedSnapshot;
