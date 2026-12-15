@@ -1906,6 +1906,16 @@ export interface ClienteCredential {
   updated_at: string | null;
   id_ciudad?: number | null;
   id_sede?: number[] | null;
+  qr_token?: string | null;
+  has_saved_password?: boolean;
+}
+
+export interface ClienteQrAccessContext {
+  valid: boolean;
+  username?: string;
+  display_name?: string | null;
+  empresa_nombre?: string;
+  logo_url?: string | null;
 }
 
 export interface ClienteSession {

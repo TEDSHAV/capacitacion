@@ -23,9 +23,13 @@ export function ControlImpresionClient() {
   const { addToast } = useToast();
 
   const tabParam = searchParams.get("tab");
-  const [activeTab, setActiveTab] = useState<ActiveTab>(
-    tabParam === "calculadora" ? "calculadora" : "lotes"
-  );
+  const urlTab: ActiveTab = tabParam === "calculadora" ? "calculadora" : "lotes";
+  const [activeTab, setActiveTab] = useState<ActiveTab>(urlTab);
+  const [syncedTabParam, setSyncedTabParam] = useState(tabParam);
+  if (tabParam !== syncedTabParam) {
+    setSyncedTabParam(tabParam);
+    setActiveTab(urlTab);
+  }
 
   const [lotes, setLotes] = useState<LoteImpresionItem[]>([]);
   const [loadingLotes, setLoadingLotes] = useState(true);
@@ -44,22 +48,34 @@ export function ControlImpresionClient() {
     }
   }, [addToast]);
 
-  const loadCalculator = useCallback(async () => {
-    setLoadingCalc(true);
-    const res = await getImpresionCalculatorItemsAction(undefined, 700);
-    setLoadingCalc(false);
-    if (res.success) {
-      setCalcItems(res.data);
-    } else {
-      addToast(res.error || "Error al cargar OSIs para calculadora", "error");
-    }
-  }, [addToast]);
-
   // Fetch both lightweight RPCs in parallel so switching tabs is instant
   useEffect(() => {
-    loadLotes();
-    loadCalculator();
-  }, [loadLotes, loadCalculator]);
+    let cancelled = false;
+    Promise.all([
+      getLotesImpresionAction(),
+      getImpresionCalculatorItemsAction(undefined, 700),
+    ]).then(([lotesRes, calcRes]) => {
+      if (cancelled) return;
+      setLoadingLotes(false);
+      setLoadingCalc(false);
+      if (lotesRes.success) {
+        setLotes(lotesRes.data);
+      } else {
+        addToast(lotesRes.error || "Error al cargar lotes de impresión", "error");
+      }
+      if (calcRes.success) {
+        setCalcItems(calcRes.data);
+      } else {
+        addToast(
+          calcRes.error || "Error al cargar OSIs para cálculo de impresión",
+          "error"
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [addToast]);
 
   const handleTabChange = (next: ActiveTab) => {
     setActiveTab(next);
@@ -84,12 +100,12 @@ export function ControlImpresionClient() {
             </div>
             <p className="mt-1 text-sm text-slate-500">
               Seguimiento de lotes impresos (certificados y carnets PVC) y
-              calculadora de impresión pendiente.
+              cálculo estimado de certificados por imprimir.
             </p>
           </div>
 
           {/* Tab switcher */}
-          <div className="inline-flex self-start rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <div className="inline-flex max-w-full flex-wrap self-start rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
             <button
               type="button"
               onClick={() => handleTabChange("lotes")}
@@ -111,8 +127,8 @@ export function ControlImpresionClient() {
                   : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
               }`}
             >
-              <Calculator className="h-3.5 w-3.5" />
-              Calculadora
+              <Calculator className="h-3.5 w-3.5 shrink-0" />
+              <span>Calcular Certificados/Carnets por Imprimir (Est.)</span>
             </button>
           </div>
         </div>

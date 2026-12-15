@@ -4,7 +4,7 @@ import { ControlImpresionClient } from "./ControlImpresionClient";
 export const metadata = {
   title: "Control de Impresión | Capacitación",
   description:
-    "Control de lotes impresos de certificados y carnets PVC, y calculadora de impresión pendiente.",
+    "Control de lotes impresos de certificados y carnets PVC, y cálculo estimado de certificados por imprimir.",
 };
 
 export default function ControlImpresionPage() {

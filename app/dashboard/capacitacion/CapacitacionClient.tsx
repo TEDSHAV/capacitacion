@@ -28,6 +28,7 @@ import {
   MailCheck,
   MapPin,
   Printer,
+  Calculator,
 } from "lucide-react";
 
 type LucideIcon = typeof BookOpen;
@@ -55,6 +56,7 @@ interface SubModule {
   id: string;
   title: string;
   icon: LucideIcon;
+  href?: string;
 }
 
 interface Category {
@@ -192,6 +194,12 @@ export default function CapacitacionClient({
         { id: "generacion-certificado", title: "Generación", icon: Award },
         { id: "gestion-certificados", title: "Gestión", icon: FileStack },
         { id: "control-impresion", title: "Control de Impresión", icon: Printer },
+        {
+          id: "calcular-impresion",
+          title: "Calcular Certificados/Carnets por Imprimir (Est.)",
+          icon: Calculator,
+          href: "/dashboard/capacitacion/control-impresion?tab=calculadora",
+        },
         ...(isAdmin
           ? [
               { id: "visibilidad-lotes-huerfanos", title: "Lotes sin OSI en PRISMA", icon: FileStack },
@@ -379,7 +387,7 @@ export default function CapacitacionClient({
                       return (
                         <Link
                           key={mod.id}
-                          href={`/dashboard/capacitacion/${mod.id}`}
+                          href={mod.href ?? `/dashboard/capacitacion/${mod.id}`}
                           className={`flex flex-col gap-1.5 p-2.5 rounded-xl border border-gray-200 ${ac.border} ${ac.bg} transition-all group/mod`}
                         >
                           <div className="flex items-center gap-1.5">

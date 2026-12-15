@@ -580,7 +580,7 @@ export function LotesImpresionTab({
                 className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
               >
                 <Calculator className="h-3.5 w-3.5" />
-                Ir a Calculadora de Impresión
+                Calcular Certificados/Carnets por Imprimir (Est.)
               </button>
             )}
           </div>

@@ -22,6 +22,7 @@ export default function robots(): MetadataRoute.Robots {
           "/api",
           "/portal/facilitador/dashboard",
           "/portal/cliente/dashboard",
+          "/portal/cliente/acceso",
         ],
       },
     ],

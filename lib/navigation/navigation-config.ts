@@ -21,6 +21,7 @@ import {
   Bell,
   MapPin,
   Printer,
+  Calculator,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -227,6 +228,13 @@ const DASHBOARD_NAV: NavItem[] = [
         label: "Control de Impresión",
         href: "/dashboard/capacitacion/control-impresion",
         icon: Printer,
+        requiresOnline: true,
+      },
+      {
+        id: "print-calculator",
+        label: "Calcular Certificados/Carnets por Imprimir (Est.)",
+        href: "/dashboard/capacitacion/control-impresion?tab=calculadora",
+        icon: Calculator,
         requiresOnline: true,
       },
       {

@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   User,
   KeyRound,
@@ -15,16 +16,30 @@ import {
   Award,
   CalendarClock,
   ShieldCheck,
+  Building2,
 } from "lucide-react";
 import Image from "next/image";
 import { loginCliente } from "@/app/actions/cliente-portal";
 
-export function ClienteLoginForm() {
+export interface ClienteLoginBranding {
+  prefilledUsername?: string;
+  displayName?: string | null;
+  companyName?: string | null;
+  logoUrl?: string | null;
+  qrErrorMessage?: string | null;
+  existingSessionUsername?: string | null;
+}
+
+export function ClienteLoginForm({
+  branding,
+}: {
+  branding?: ClienteLoginBranding;
+} = {}) {
   const router = useRouter();
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(branding?.prefilledUsername ?? "");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(branding?.qrErrorMessage ?? null);
   const [showPassword, setShowPassword] = useState(false);
   const isSubmitting = useRef(false);
 
@@ -175,12 +190,60 @@ export function ClienteLoginForm() {
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_8px_30px_rgba(15,23,42,0.04)] p-7 sm:p-9">
+            {branding?.companyName && (
+              <div className="mb-6 flex items-center gap-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3.5">
+                {branding.logoUrl ? (
+                  <img
+                    src={branding.logoUrl}
+                    alt={branding.companyName}
+                    className="h-11 w-11 rounded-lg border border-slate-200 bg-white object-contain p-1 shrink-0"
+                  />
+                ) : (
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-white text-emerald-600">
+                    <Building2 className="h-5 w-5" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
+                    Acceso directo al portal
+                  </p>
+                  <p className="truncate text-sm font-semibold text-slate-900">
+                    {branding.companyName}
+                  </p>
+                  {branding.displayName && (
+                    <p className="truncate text-xs text-slate-600">
+                      {branding.displayName}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {branding?.existingSessionUsername && (
+              <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+                Tienes una sesión activa como{" "}
+                <strong className="font-semibold">
+                  {branding.existingSessionUsername}
+                </strong>
+                . Ingresa la contraseña para cambiar de cuenta o{" "}
+                <Link
+                  href="/portal/cliente/dashboard"
+                  className="font-semibold underline hover:text-amber-950"
+                >
+                  ir al panel actual
+                </Link>
+                .
+              </div>
+            )}
+
             <div className="mb-7">
               <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
                 Iniciar sesión
               </h2>
               <p className="text-sm text-slate-500 mt-1.5">
-                Ingresa tus credenciales para acceder a tu panel de control.
+                {branding?.prefilledUsername
+                  ? "Ingresa tu contraseña actual para acceder a tu documentación."
+                  : "Ingresa tus credenciales para acceder a tu panel de control."}
               </p>
             </div>
 

@@ -184,10 +184,11 @@ export async function proxy(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // Protect /portal/cliente routes (except login)
+  // Protect /portal/cliente routes (except login and isolated QR access entrypoint)
   if (
     request.nextUrl.pathname.startsWith("/portal/cliente") &&
-    !request.nextUrl.pathname.startsWith("/portal/cliente/login")
+    !request.nextUrl.pathname.startsWith("/portal/cliente/login") &&
+    !request.nextUrl.pathname.startsWith("/portal/cliente/acceso")
   ) {
     const sessionCookie = request.cookies.get("cliente_session");
     if (!sessionCookie) {

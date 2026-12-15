@@ -13,9 +13,16 @@ import {
   clearLoginFailures,
 } from "@/lib/login-rate-limiter";
 import { hashPassword, verifyPassword, isBcryptHash } from "@/lib/password-hashing";
+import {
+  encryptPortalPassword,
+  generatePortalQrToken,
+  isScryptHash,
+  verifyScryptPassword,
+} from "@/lib/portal-password-crypto";
 import { toTitleCase } from "@/utils/string-utils";
 import type {
   ClienteCredential,
+  ClienteQrAccessContext,
   ClienteSession,
   ClienteCertificateFilters,
   ClienteMetrics,
@@ -45,6 +52,50 @@ function legacySha256Hash(password: string): string {
   return crypto.createHash("sha256").update(password).digest("hex");
 }
 
+/**
+ * Verify that the caller is an authenticated internal PRISMA staff user
+ * (`auth.users` + `public.usuarios`), NEVER a client/facilitator portal cookie
+ * or unauthenticated request. Cached per Next.js request.
+ */
+const requirePrismaStaff = cache(
+  async (): Promise<
+    | { ok: true; authUserId: string; usuarioId: number; departamento: number | null }
+    | { ok: false; error: string }
+  > => {
+    try {
+      const supabase = await createClient();
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        return { ok: false, error: "No autorizado: sesión de personal requerida" };
+      }
+
+      const admin = await createAdminClient();
+      const { data: usuario, error: userError } = await admin
+        .from("usuarios")
+        .select("id, departamento")
+        .eq("id_auth", user.id)
+        .maybeSingle();
+
+      if (userError || !usuario) {
+        return { ok: false, error: "No autorizado: usuario no registrado en PRISMA" };
+      }
+
+      return {
+        ok: true,
+        authUserId: user.id,
+        usuarioId: usuario.id as number,
+        departamento: (usuario.departamento as number | null) ?? null,
+      };
+    } catch {
+      return { ok: false, error: "Error al verificar autorización" };
+    }
+  },
+);
+
 // ─── Credential Management (Admin) ───
 
 export async function createClienteCredentials(
@@ -55,23 +106,28 @@ export async function createClienteCredentials(
   cityId?: number | null,
   sedeIds?: number[] | null,
 ): Promise<{ success?: boolean; error?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
+
   const supabase = await createAdminClient();
   const passwordHash = await hashPassword(password);
+  const passwordEncrypted = encryptPortalPassword(password);
+  const qrToken = generatePortalQrToken();
 
-  const { data, error } = await supabase
+  const { error } = await supabase
     .from("cliente_credenciales")
     .insert({
       empresa_id: empresaId,
       username,
       password_hash: passwordHash,
+      password_encrypted: passwordEncrypted,
+      qr_token: qrToken,
       display_name: displayName || null,
       is_active: true,
       updated_at: new Date().toISOString(),
       id_ciudad: cityId || null,
       id_sede: sedeIds && sedeIds.length > 0 ? sedeIds : null,
-    })
-    .select()
-    .single();
+    });
 
   if (error) {
     console.error("Error creating cliente credentials:", error);
@@ -85,11 +141,14 @@ export async function createClienteCredentials(
 export async function getClienteCredentials(
   empresaId: number,
 ): Promise<{ data?: ClienteCredential[]; error?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
+
   const supabase = await createAdminClient();
 
   const { data, error } = await supabase
     .from("cliente_credenciales")
-    .select("*")
+    .select("id, empresa_id, username, display_name, is_active, created_at, updated_at, id_ciudad, id_sede, qr_token, password_encrypted")
     .eq("empresa_id", empresaId)
     .order("created_at", { ascending: true });
 
@@ -98,7 +157,21 @@ export async function getClienteCredentials(
     return { error: error.message };
   }
 
-  return { data: (data as ClienteCredential[]) || [] };
+  const safeData: ClienteCredential[] = (data || []).map((row) => ({
+    id: row.id as number,
+    empresa_id: row.empresa_id as number,
+    username: row.username as string,
+    display_name: (row.display_name as string | null) ?? null,
+    is_active: Boolean(row.is_active),
+    created_at: (row.created_at as string | null) ?? null,
+    updated_at: (row.updated_at as string | null) ?? null,
+    id_ciudad: (row.id_ciudad as number | null) ?? null,
+    id_sede: (row.id_sede as number[] | null) ?? null,
+    qr_token: (row.qr_token as string | null) ?? null,
+    has_saved_password: Boolean(row.password_encrypted),
+  }));
+
+  return { data: safeData };
 }
 
 export async function updateClienteCredentials(
@@ -112,6 +185,9 @@ export async function updateClienteCredentials(
     cityId?: number | null;
   },
 ): Promise<{ success?: boolean; error?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
+
   const supabase = await createAdminClient();
 
   const updateData: Record<string, unknown> = {
@@ -124,6 +200,7 @@ export async function updateClienteCredentials(
   if (updates.is_active !== undefined) updateData.is_active = updates.is_active;
   if (updates.password) {
     updateData.password_hash = await hashPassword(updates.password);
+    updateData.password_encrypted = encryptPortalPassword(updates.password);
   }
   if (updates.sedeIds !== undefined) {
     updateData.id_sede = updates.sedeIds && updates.sedeIds.length > 0 ? updates.sedeIds : null;
@@ -149,6 +226,9 @@ export async function updateClienteCredentials(
 export async function deleteClienteCredentials(
   credentialId: number,
 ): Promise<{ success?: boolean; error?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
+
   const supabase = await createAdminClient();
 
   const { error } = await supabase
@@ -169,6 +249,9 @@ export async function getClienteCompanies(): Promise<{
   data?: { id: number; razon_social: string; rif: string; es_cliente: boolean }[];
   error?: string;
 }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
+
   const supabase = await createAdminClient();
 
   const { data, error } = await supabase
@@ -221,23 +304,36 @@ export async function loginCliente(
     return { error: "Credenciales inválidas o cuenta inactiva" };
   }
 
-  // Verify password: support both legacy SHA-256 and bcrypt hashes
+  // Verify password: support bcrypt, scrypt, and legacy SHA-256 hashes.
+  // Also transparently backfill password_encrypted when missing so existing
+  // accounts become retrievable in Credentials Manager upon next login.
   const storedHash: string = creds.password_hash;
   let passwordValid = false;
+  let needsHashMigration = false;
 
   if (isBcryptHash(storedHash)) {
     passwordValid = await verifyPassword(password, storedHash);
+  } else if (isScryptHash(storedHash)) {
+    passwordValid = await verifyScryptPassword(password, storedHash);
   } else {
-    // Legacy SHA-256 path — verify, then transparently migrate to bcrypt
     passwordValid = legacySha256Hash(password) === storedHash;
-    if (passwordValid) {
-      const newBcryptHash = await hashPassword(password);
-      await supabase
-        .from("cliente_credenciales")
-        .update({ password_hash: newBcryptHash, updated_at: new Date().toISOString() })
-        .eq("id", creds.id)
-        .eq("password_hash", storedHash);
+    needsHashMigration = passwordValid;
+  }
+
+  if (passwordValid && (needsHashMigration || !creds.password_encrypted)) {
+    const patch: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (needsHashMigration) {
+      patch.password_hash = await hashPassword(password);
     }
+    if (!creds.password_encrypted) {
+      patch.password_encrypted = encryptPortalPassword(password);
+    }
+    await supabase
+      .from("cliente_credenciales")
+      .update(patch)
+      .eq("id", creds.id);
   }
 
   if (!passwordValid) {
@@ -271,12 +367,53 @@ export async function loginCliente(
   return { success: true };
 }
 
+const verifyActiveClienteCredential = cache(
+  async (credentialId: number, empresaId: number): Promise<boolean> => {
+    try {
+      const supabase = await createAdminClient();
+      const { data: cred, error } = await supabase
+        .from("cliente_credenciales")
+        .select("id, empresa_id, is_active")
+        .eq("id", credentialId)
+        .eq("empresa_id", empresaId)
+        .maybeSingle();
+
+      if (error) {
+        console.warn("[getClienteSession] Transient DB check error, relying on HMAC:", error);
+        return true;
+      }
+      return Boolean(cred && cred.is_active !== false);
+    } catch (err) {
+      console.warn("[getClienteSession] Transient DB check error, relying on HMAC:", err);
+      return true;
+    }
+  },
+);
+
 export async function getClienteSession(): Promise<ClienteSession | null> {
   const cookieStore = await cookies();
   const session = cookieStore.get("cliente_session");
   if (!session) return null;
   const data = verifySession<ClienteSession>(session.value);
-  if (!data) return null;
+  if (
+    !data ||
+    typeof data.id !== "number" ||
+    typeof data.empresa_id !== "number" ||
+    data.empresa_id <= 0
+  ) {
+    return null;
+  }
+
+  const stillActive = await verifyActiveClienteCredential(data.id, data.empresa_id);
+  if (!stillActive) {
+    try {
+      cookieStore.delete("cliente_session");
+    } catch {
+      // Called from a Server Component render where cookies are read-only
+    }
+    return null;
+  }
+
   return {
     ...data,
     display_name: data.display_name ? toTitleCase(data.display_name) : data.display_name,
@@ -287,6 +424,48 @@ export async function logoutCliente(): Promise<{ success: boolean }> {
   const cookieStore = await cookies();
   cookieStore.delete("cliente_session");
   return { success: true };
+}
+
+/**
+ * Resolve public, non-sensitive branding context for a client gift QR token.
+ * Never returns password hashes, ciphertext, IDs, or certificate data.
+ */
+export async function getClienteQrContext(
+  qrToken: string,
+): Promise<ClienteQrAccessContext> {
+  const cleanToken = (qrToken || "").trim();
+  if (!/^[A-Za-z0-9_-]{8,32}$/.test(cleanToken)) {
+    return { valid: false };
+  }
+
+  try {
+    const supabase = await createAdminClient();
+    const { data: cred, error } = await supabase
+      .from("cliente_credenciales")
+      .select("username, display_name, is_active, empresas(razon_social, empresa_logos(logo_url))")
+      .eq("qr_token", cleanToken)
+      .maybeSingle();
+
+    if (error || !cred || cred.is_active === false) {
+      return { valid: false };
+    }
+
+    const empresa = cred.empresas as unknown as {
+      razon_social?: string | null;
+      empresa_logos?: { logo_url?: string | null } | null;
+    } | null;
+
+    return {
+      valid: true,
+      username: cred.username as string,
+      display_name: cred.display_name ? toTitleCase(cred.display_name as string) : null,
+      empresa_nombre: empresa?.razon_social || "Empresa Cliente",
+      logo_url: empresa?.empresa_logos?.logo_url ?? null,
+    };
+  } catch (err) {
+    console.error("[getClienteQrContext] Error:", err);
+    return { valid: false };
+  }
 }
 
 // ─── Data Actions ───
@@ -965,7 +1144,7 @@ export async function getClienteMetrics(
         id: number;
         nombre: string;
       } | null;
-      let courseId = courseInfo?.id || (row.id_curso as number) || 0;
+      const courseId = courseInfo?.id || (row.id_curso as number) || 0;
       let courseName = courseInfo?.nombre || "";
       if (!courseName && row.snapshot_contenido) {
         try {
@@ -1341,6 +1520,8 @@ export async function getClienteFilterOptions(
 export async function getEmpresaLogoAction(
   empresaId: number,
 ): Promise<{ data?: EmpresaLogo | null; error?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
   try {
     const supabase = await createAdminClient();
     const { data, error } = await supabase
@@ -1370,6 +1551,8 @@ export async function uploadEmpresaLogoAction(
   empresaId: number,
   base64Data: string,
 ): Promise<{ success?: boolean; error?: string; logoUrl?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
   try {
     const supabase = await createAdminClient();
 
@@ -1460,6 +1643,8 @@ export async function uploadEmpresaLogoAction(
 export async function removeEmpresaLogoAction(
   empresaId: number,
 ): Promise<{ success?: boolean; error?: string }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
   try {
     const supabase = await createAdminClient();
 
@@ -1592,6 +1777,8 @@ export async function getOrphanCertificateBatches(): Promise<{
   data?: OrphanBatchSummary[];
   error?: string;
 }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
   try {
     const supabase = await createAdminClient();
 
@@ -1770,20 +1957,10 @@ export async function setOrphanBatchVisibility(
   if (!Number.isFinite(nroOsi) || nroOsi <= 0) {
     return { success: false, error: "Nro OSI inválido" };
   }
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { success: false, error: staff.error };
   try {
-    const supabase = await createClient();
-
-    // Resolve current usuarios.id for the audit column.
-    const { data: { user } } = await supabase.auth.getUser();
-    let updatedBy: number | null = null;
-    if (user) {
-      const { data: usuario } = await supabase
-        .from("usuarios")
-        .select("id")
-        .eq("id_auth", user.id)
-        .maybeSingle();
-      updatedBy = usuario?.id ?? null;
-    }
+    const updatedBy = staff.usuarioId;
 
     // Use admin client to bypass RLS on the control table.
     const admin = await createAdminClient();
@@ -1841,6 +2018,8 @@ export async function getSedesForEmpresa(
   if (!Number.isFinite(empresaId) || empresaId <= 0) {
     return { error: "ID de empresa inválido" };
   }
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
   try {
     const supabase = await createAdminClient();
     const { data, error } = await supabase
@@ -1875,10 +2054,10 @@ export async function assignSedeToOrphanBatch(
   if (sedeId !== null && (!Number.isFinite(sedeId) || sedeId <= 0)) {
     return { success: false, error: "ID de sede inválido" };
   }
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { success: false, error: staff.error };
   try {
-    const supabase = await createClient();
-    const { data: { user: authUser } } = await supabase.auth.getUser();
-    const actorUserId = authUser?.id ?? null;
+    const actorUserId = staff.authUserId;
     const admin = await createAdminClient();
 
     // Validate sede belongs to the company of the batch (if a sede is set).
@@ -1934,6 +2113,8 @@ export async function getCatalogoCoursesForOrphanBatch(): Promise<{
   data?: CatalogoCourseOption[];
   error?: string;
 }> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
   try {
     const supabase = await createAdminClient();
     const { data, error } = await supabase
@@ -1966,10 +2147,10 @@ export async function assignCourseToOrphanBatch(
   if (courseId !== null && (!Number.isFinite(courseId) || courseId <= 0)) {
     return { success: false, error: "ID de curso inválido" };
   }
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { success: false, error: staff.error };
   try {
-    const supabase = await createClient();
-    const { data: { user: authUser } } = await supabase.auth.getUser();
-    const actorUserId = authUser?.id ?? null;
+    const actorUserId = staff.authUserId;
     const admin = await createAdminClient();
 
     const { data: certRows, error: certUpdateError } = await admin
