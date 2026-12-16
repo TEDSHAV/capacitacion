@@ -20,6 +20,32 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ request });
   }
 
+  // ─── Portal routes use their own HMAC session cookies (skip Supabase SSR client overhead) ───
+  if (request.nextUrl.pathname.startsWith("/portal/facilitador")) {
+    if (
+      !request.nextUrl.pathname.startsWith("/portal/facilitador/login") &&
+      !request.cookies.get("facilitador_session")
+    ) {
+      return NextResponse.redirect(
+        new URL("/portal/facilitador/login", request.url),
+      );
+    }
+    return NextResponse.next({ request });
+  }
+
+  if (request.nextUrl.pathname.startsWith("/portal/cliente")) {
+    if (
+      !request.nextUrl.pathname.startsWith("/portal/cliente/login") &&
+      !request.nextUrl.pathname.startsWith("/portal/cliente/acceso") &&
+      !request.cookies.get("cliente_session")
+    ) {
+      return NextResponse.redirect(
+        new URL("/portal/cliente/login", request.url),
+      );
+    }
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -169,33 +195,6 @@ export async function proxy(request: NextRequest) {
 
     // Default: Redirect to unauthorized for everyone else
     return redirectToUnauthorized(request);
-  }
-
-  // Protect /portal/facilitador routes (except login)
-  if (
-    request.nextUrl.pathname.startsWith("/portal/facilitador") &&
-    !request.nextUrl.pathname.startsWith("/portal/facilitador/login")
-  ) {
-    const sessionCookie = request.cookies.get("facilitador_session");
-    if (!sessionCookie) {
-      const loginUrl = new URL("/portal/facilitador/login", request.url);
-      return NextResponse.redirect(loginUrl);
-    }
-    return supabaseResponse;
-  }
-
-  // Protect /portal/cliente routes (except login and isolated QR access entrypoint)
-  if (
-    request.nextUrl.pathname.startsWith("/portal/cliente") &&
-    !request.nextUrl.pathname.startsWith("/portal/cliente/login") &&
-    !request.nextUrl.pathname.startsWith("/portal/cliente/acceso")
-  ) {
-    const sessionCookie = request.cookies.get("cliente_session");
-    if (!sessionCookie) {
-      const loginUrl = new URL("/portal/cliente/login", request.url);
-      return NextResponse.redirect(loginUrl);
-    }
-    return supabaseResponse;
   }
 
   return supabaseResponse;

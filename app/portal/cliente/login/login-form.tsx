@@ -59,8 +59,7 @@ export function ClienteLoginForm({
       const result = await loginCliente(username.trim(), password);
 
       if (result.success) {
-        router.push("/portal/cliente/dashboard");
-        router.refresh();
+        router.replace("/portal/cliente/dashboard");
       } else {
         setError(result.error || "Error al iniciar sesión");
         isSubmitting.current = false;
