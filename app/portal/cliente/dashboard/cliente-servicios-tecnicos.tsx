@@ -7,6 +7,7 @@ import {
   Download,
   FileSearch,
   FileText,
+  FolderOpen,
   MapPin,
   Search,
   SunMedium,
@@ -20,11 +21,14 @@ import type {
   ClienteServiciosTecnicosFilters,
   ServicioTecnicoModulo,
 } from "@/types";
+import type { ClienteStDocumentosOverview } from "@/app/actions/st-documentos-cliente";
 import { ClientePdfModal, type ClientePdfModalDoc } from "./cliente-pdf-modal";
+import { ClienteStFolderExplorer } from "./cliente-st-folder-explorer";
 
 interface ClienteServiciosTecnicosProps {
   reports: ClienteServicioTecnicoRow[];
   showSedeFilter?: boolean;
+  stDocumentosOverview?: ClienteStDocumentosOverview;
 }
 
 const MODULO_CONFIG: Record<
@@ -84,7 +88,16 @@ const MODULO_CONFIG: Record<
 export function ClienteServiciosTecnicos({
   reports,
   showSedeFilter = false,
+  stDocumentosOverview,
 }: ClienteServiciosTecnicosProps) {
+  const standaloneFolders = stDocumentosOverview?.standaloneRootFolders || [];
+  const reportFileCounts = stDocumentosOverview?.reportFileCounts || {};
+  const hasStandaloneFolders = standaloneFolders.length > 0;
+  const [subView, setSubView] = useState<"evaluaciones" | "carpetas">(
+    reports.length === 0 && hasStandaloneFolders ? "carpetas" : "evaluaciones",
+  );
+  const [activeFolderReport, setActiveFolderReport] =
+    useState<ClienteServicioTecnicoRow | null>(null);
   const [filters, setFilters] = useState<ClienteServiciosTecnicosFilters>({});
   const [activePdfModal, setActivePdfModal] = useState<{
     title: string;
@@ -180,7 +193,49 @@ export function ClienteServiciosTecnicos({
 
   return (
     <div className="space-y-5">
-      {/* Light Architectural Summary + Quick Discipline Filter Chips */}
+      {/* Sub-view Switcher when standalone folders exist */}
+      {hasStandaloneFolders && (
+        <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <button
+            type="button"
+            onClick={() => setSubView("evaluaciones")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              subView === "evaluaciones"
+                ? "bg-orange-50 text-[#EA580C] border border-orange-200/70"
+                : "text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Evaluaciones</span>
+            <span className="font-mono text-[11px] opacity-80">{reports.length}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView("carpetas")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              subView === "carpetas"
+                ? "bg-orange-50 text-[#EA580C] border border-orange-200/70"
+                : "text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Carpetas y Documentos</span>
+            <span className="font-mono text-[11px] opacity-80">
+              {standaloneFolders.length}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {subView === "carpetas" && hasStandaloneFolders ? (
+        <ClienteStFolderExplorer
+          initialRootFolders={standaloneFolders}
+          title="Carpetas y Documentos"
+          subtitle="Archivos de soporte, hojas de cálculo, presentaciones y anexos de Servicios Técnicos"
+        />
+      ) : (
+        <>
+          {/* Light Architectural Summary + Quick Discipline Filter Chips */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-4 sm:p-5 space-y-4">
         {/* Discipline Chips */}
         <div className="flex flex-wrap items-center gap-2">
@@ -397,6 +452,17 @@ export function ClienteServiciosTecnicos({
                     className="flex flex-wrap items-center gap-2 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {(reportFileCounts[report.id] || 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveFolderReport(report)}
+                        className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 text-xs font-semibold rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 transition-colors flex-1 sm:flex-initial cursor-pointer"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Archivos (+{reportFileCounts[report.id]})</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => handleOpenPdf(report)}
@@ -420,6 +486,39 @@ export function ClienteServiciosTecnicos({
               </div>
             );
           })}
+        </div>
+      )}
+        </>
+      )}
+
+      {activeFolderReport && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setActiveFolderReport(null)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ClienteStFolderExplorer
+              reporteId={activeFolderReport.id}
+              title={activeFolderReport.titulo}
+              subtitle={[
+                MODULO_CONFIG[activeFolderReport.modulo]?.label,
+                activeFolderReport.osi || null,
+                activeFolderReport.codigo_evaluacion || null,
+              ]
+                .filter(Boolean)
+                .join(" • ")}
+              pinnedMainPdf={{
+                id: activeFolderReport.id,
+                label: `${activeFolderReport.titulo || "Informe Técnico"}.pdf`,
+                url: `/api/portal/cliente/servicios-tecnicos/${activeFolderReport.id}/pdf`,
+                downloadUrl: `/api/portal/cliente/servicios-tecnicos/${activeFolderReport.id}/pdf?download=true`,
+              }}
+              onClose={() => setActiveFolderReport(null)}
+            />
+          </div>
         </div>
       )}
 

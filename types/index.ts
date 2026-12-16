@@ -2135,6 +2135,55 @@ export interface ClienteServiciosTecnicosFilters {
   dateTo?: string;
 }
 
+export interface StCarpetaRow {
+  id: string;
+  id_empresa: number;
+  id_sede: number | null;
+  id_ciudad: number | null;
+  id_reporte: string | null;
+  parent_id: string | null;
+  nombre: string;
+  modulo: string | null;
+  osi: string | null;
+  visible_cliente: boolean;
+  created_at: string;
+  updated_at: string;
+  file_count?: number;
+  subfolder_count?: number;
+  total_size_bytes?: number;
+}
+
+export interface StArchivoRow {
+  id: string;
+  carpeta_id: string;
+  id_empresa: number;
+  nombre: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string | null;
+  es_informe_principal: boolean;
+  visible_cliente: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StShareLinkRow {
+  id: string;
+  token: string;
+  carpeta_id: string | null;
+  archivo_id: string | null;
+  id_empresa: number;
+  titulo: string | null;
+  has_password: boolean;
+  expires_at: string | null;
+  revoked_at: string | null;
+  download_count: number;
+  last_accessed_at: string | null;
+  created_at: string;
+  target_name?: string;
+  target_type?: "carpeta" | "archivo";
+}
+
 // ============================================================================
 // Indicadores de Certificados — plazo de 72 horas (3 días hábiles)
 // Measures whether certificate issuance (certificados.created_at, with

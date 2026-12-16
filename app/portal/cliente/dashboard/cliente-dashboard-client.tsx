@@ -21,6 +21,7 @@ import { ClienteBatches } from "./cliente-batches";
 import { ClientePagination } from "./cliente-pagination";
 import { ClientePendingBatches } from "./cliente-pending-batches";
 import { ClienteServiciosTecnicos } from "./cliente-servicios-tecnicos";
+import type { ClienteStDocumentosOverview } from "@/app/actions/st-documentos-cliente";
 import {
   ClienteExpirations,
   ClienteExpirationsSpotlight,
@@ -49,6 +50,7 @@ interface ClienteDashboardClientProps {
   showCiudadFilter?: boolean;
   initialHiddenBatches?: HiddenBatchSummary[];
   initialStReports?: ClienteServicioTecnicoRow[];
+  stDocumentosOverview?: ClienteStDocumentosOverview;
 }
 
 const DEFAULT_FILTERS: ClienteCertificateFilters = {
@@ -70,8 +72,10 @@ export function ClienteDashboardClient({
   showCiudadFilter = false,
   initialHiddenBatches = [],
   initialStReports = [],
+  stDocumentosOverview,
 }: ClienteDashboardClientProps) {
-  const hasStReports = initialStReports.length > 0;
+  const stStandaloneCount = stDocumentosOverview?.standaloneRootFolders?.length || 0;
+  const hasStReports = initialStReports.length > 0 || stStandaloneCount > 0;
   const [activeTab, setActiveTab] = useState<PortalTab>("capacitacion");
   const [filters, setFilters] = useState<ClienteCertificateFilters>(DEFAULT_FILTERS);
   const [metrics, setMetrics] = useState<ClienteMetrics>(initialMetrics);
@@ -295,7 +299,7 @@ export function ClienteDashboardClient({
                     : "bg-orange-50 text-[#EA580C] border border-orange-200/70"
                 }`}
               >
-                {initialStReports.length}
+                {initialStReports.length + stStandaloneCount}
               </span>
             </button>
           )}
@@ -314,6 +318,7 @@ export function ClienteDashboardClient({
         <ClienteServiciosTecnicos
           reports={initialStReports}
           showSedeFilter={showSedeFilter}
+          stDocumentosOverview={stDocumentosOverview}
         />
       ) : activeTab === "renovaciones" ? (
         <ClienteExpirations

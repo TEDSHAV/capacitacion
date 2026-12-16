@@ -6,6 +6,10 @@ import {
   getClienteServiciosTecnicos,
   getClienteUpcomingExpirations,
 } from "@/app/actions/cliente-portal";
+import {
+  getClienteStDocumentosOverview,
+  type ClienteStDocumentosOverview,
+} from "@/app/actions/st-documentos-cliente";
 import { redirect } from "next/navigation";
 import { ClienteDashboardClient } from "./cliente-dashboard-client";
 import type {
@@ -36,6 +40,7 @@ export default async function ClienteDashboardPage() {
     filterOptionsResult,
     expirationsResult,
     stReportsResult,
+    stDocumentosResult,
     hiddenBatchesResult,
     locationNamesResult,
   ] = await Promise.all([
@@ -46,6 +51,13 @@ export default async function ClienteDashboardPage() {
     })),
     getClienteServiciosTecnicos(session.empresa_id).catch(() => ({
       data: [] as ClienteServicioTecnicoRow[],
+    })),
+    getClienteStDocumentosOverview().catch(() => ({
+      data: {
+        reportFileCounts: {},
+        standaloneRootFolders: [],
+        totalStandaloneFiles: 0,
+      } as ClienteStDocumentosOverview,
     })),
     getClienteHiddenBatches(session.empresa_id).catch(() => ({
       data: [] as HiddenBatchSummary[],
@@ -89,6 +101,11 @@ export default async function ClienteDashboardPage() {
   const batches: ClienteBatchSummary[] = portalQueryResult.data?.batches || [];
   const initialTotalCount: number = portalQueryResult.data?.totalCount || 0;
   const initialStReports: ClienteServicioTecnicoRow[] = stReportsResult.data || [];
+  const initialStDocumentos: ClienteStDocumentosOverview = stDocumentosResult.data || {
+    reportFileCounts: {},
+    standaloneRootFolders: [],
+    totalStandaloneFiles: 0,
+  };
   const initialHiddenBatches: HiddenBatchSummary[] = hiddenBatchesResult.data || [];
 
   const filterOptions: ClienteFilterOptions = filterOptionsResult.data || {
@@ -229,6 +246,7 @@ export default async function ClienteDashboardPage() {
         showCiudadFilter={!session.id_sede}
         initialHiddenBatches={initialHiddenBatches}
         initialStReports={initialStReports}
+        stDocumentosOverview={initialStDocumentos}
       />
     </div>
   );
