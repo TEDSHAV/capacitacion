@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
-  Calendar,
   ChevronRight,
   Download,
   Eye,
@@ -52,6 +51,32 @@ interface ClienteStFolderExplorerProps {
   title?: string;
   subtitle?: string;
   onClose?: () => void;
+}
+
+function getMonthTileDisplay(nombre: string): {
+  year: string;
+  monthLabel: string;
+  extraLabel: string | null;
+} | null {
+  const mesKey = isMonthFolderName(nombre);
+  if (!mesKey) return null;
+  const [year] = mesKey.split("-");
+  const fullLabel = formatMesServicioLabel(mesKey, false);
+  const monthOnly = fullLabel.replace(/\s+\d{4}$/, "") || fullLabel;
+  const remainder = nombre
+    .slice(mesKey.length)
+    .replace(/^[\s—\-_:]+/, "")
+    .trim();
+  const isRedundantSuffix =
+    !remainder ||
+    remainder.toLowerCase() === monthOnly.toLowerCase() ||
+    remainder.toLowerCase() === fullLabel.toLowerCase();
+
+  return {
+    year,
+    monthLabel: monthOnly,
+    extraLabel: isRedundantSuffix ? null : remainder,
+  };
 }
 
 function FileCategoryIcon({
@@ -254,6 +279,21 @@ export function ClienteStFolderExplorer({
       );
     });
   }, [rawSubfolders, searchTerm, selectedSedeId, selectedMes]);
+
+  const sedeNameMap = useMemo(
+    () => new Map(availableSedes.map((s) => [s.id, s.nombre])),
+    [availableSedes],
+  );
+
+  const monthFolders = useMemo(
+    () => subfolders.filter((f) => Boolean(isMonthFolderName(f.nombre))),
+    [subfolders],
+  );
+
+  const otherFolders = useMemo(
+    () => subfolders.filter((f) => !isMonthFolderName(f.nombre)),
+    [subfolders],
+  );
 
   const files = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -477,37 +517,128 @@ export function ClienteStFolderExplorer({
 
             {/* Subfolders Grid */}
             {subfolders.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Carpetas ({subfolders.length})
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {subfolders.map((folder) => {
-                    const isMonthRoot = Boolean(isMonthFolderName(folder.nombre));
 
-                    return (
+                {monthFolders.length > 0 && (
+                  <div className="grid grid-cols-1 min-[460px]:grid-cols-2 sm:grid-cols-3 gap-3">
+                    {monthFolders.map((folder) => {
+                      const tile = getMonthTileDisplay(folder.nombre);
+                      const resolvedSedes = (folder.available_sede_ids || [])
+                        .map((id) => sedeNameMap.get(id))
+                        .filter((name): name is string => Boolean(name));
+                      const sedeBadges =
+                        resolvedSedes.length > 0
+                          ? resolvedSedes
+                          : folder.sede_nombre
+                            ? [folder.sede_nombre]
+                            : [];
+                      const visibleSedes = sedeBadges.slice(0, 3);
+                      const extraSedesCount = sedeBadges.length - visibleSedes.length;
+
+                      return (
+                        <button
+                          key={folder.id}
+                          type="button"
+                          onClick={() => navigateToFolder(folder.id)}
+                          title={folder.nombre}
+                          className="group text-left relative pt-2.5 cursor-pointer focus:outline-none min-w-0 flex flex-col h-full"
+                        >
+                          {/* Folder Top Tab Silhouette */}
+                          <div className="w-2/5 h-3 bg-amber-200/90 group-hover:bg-orange-300/90 rounded-t-lg border-t border-x border-amber-300/80 group-hover:border-orange-400/80 transition-colors ml-0.5 shrink-0" />
+                          {/* Paper Peek Accent */}
+                          <div className="absolute top-2 right-3 left-10 h-2.5 bg-white rounded-t-sm border border-slate-200/90 shadow-2xs group-hover:-translate-y-0.5 transition-transform" />
+                          {/* Folder Main Body */}
+                          <div className="relative flex-1 w-full flex flex-col justify-between rounded-b-xl rounded-tr-xl border border-amber-200/90 group-hover:border-orange-400 bg-gradient-to-b from-amber-50/70 via-white to-white p-3 shadow-2xs group-hover:shadow-md transition-all">
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  {tile ? (
+                                    <>
+                                      <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#EA580C] bg-orange-100/90 px-1.5 py-0.5 rounded">
+                                        {tile.year}
+                                      </span>
+                                      <p className="text-sm font-bold text-slate-900 group-hover:text-[#EA580C] transition-colors mt-1 truncate">
+                                        {tile.monthLabel}
+                                      </p>
+                                      {tile.extraLabel && (
+                                        <p className="text-[11px] text-slate-500 truncate">
+                                          {tile.extraLabel}
+                                        </p>
+                                      )}
+                                    </>
+                                  ) : (
+                                    <p className="text-sm font-bold text-slate-900 group-hover:text-[#EA580C] transition-colors truncate">
+                                      {folder.nombre}
+                                    </p>
+                                  )}
+                                </div>
+                                <div className="w-7 h-7 rounded-lg bg-amber-100/80 group-hover:bg-orange-100 text-amber-700 group-hover:text-[#EA580C] flex items-center justify-center transition-colors shrink-0">
+                                  <Folder className="w-4 h-4" />
+                                </div>
+                              </div>
+
+                              {visibleSedes.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-2">
+                                  {visibleSedes.map((sede) => (
+                                    <span
+                                      key={sede}
+                                      className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 px-1.5 py-0.5 rounded leading-none"
+                                    >
+                                      <MapPin className="w-2.5 h-2.5 shrink-0" />
+                                      <span className="truncate max-w-[110px]">{sede}</span>
+                                    </span>
+                                  ))}
+                                  {extraSedesCount > 0 && (
+                                    <span className="text-[10px] font-semibold bg-emerald-50/70 text-emerald-700 border border-emerald-200/70 px-1.5 py-0.5 rounded leading-none">
+                                      +{extraSedesCount}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                              <span className="truncate">
+                                {(folder.subfolder_count ?? 0) > 0 && (
+                                  <>
+                                    <strong className="text-slate-700">
+                                      {folder.subfolder_count}
+                                    </strong>{" "}
+                                    {folder.subfolder_count === 1 ? "carpeta" : "carpetas"} ·{" "}
+                                  </>
+                                )}
+                                <strong className="text-slate-700">
+                                  {folder.file_count ?? 0}
+                                </strong>{" "}
+                                {(folder.file_count ?? 0) === 1 ? "archivo" : "archivos"}
+                              </span>
+                              {(folder.total_size_bytes ?? 0) > 0 && (
+                                <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                  {formatFileSize(folder.total_size_bytes)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {otherFolders.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {otherFolders.map((folder) => (
                       <button
                         key={folder.id}
                         type="button"
                         onClick={() => navigateToFolder(folder.id)}
-                        className={`text-left group rounded-xl border p-3.5 transition-all flex items-start gap-3 cursor-pointer ${
-                          isMonthRoot
-                            ? "border-orange-200/90 bg-orange-50/20 hover:border-orange-400"
-                            : "border-slate-200/80 bg-white hover:border-orange-300 hover:bg-orange-50/20"
-                        }`}
+                        className="text-left group rounded-xl border border-slate-200/80 bg-white hover:border-orange-300 hover:bg-orange-50/20 p-3.5 transition-all flex items-start gap-3 cursor-pointer"
                       >
-                        <div
-                          className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
-                            isMonthRoot
-                              ? "bg-orange-100/80 border-orange-200 text-[#EA580C]"
-                              : "bg-amber-50 border-amber-200/70 text-amber-600 group-hover:bg-orange-50 group-hover:text-[#EA580C] group-hover:border-orange-200/70"
-                          }`}
-                        >
-                          {isMonthRoot ? (
-                            <Calendar className="w-5 h-5" />
-                          ) : (
-                            <Folder className="w-5 h-5" />
-                          )}
+                        <div className="w-9 h-9 rounded-xl border bg-amber-50 border-amber-200/70 text-amber-600 group-hover:bg-orange-50 group-hover:text-[#EA580C] group-hover:border-orange-200/70 flex items-center justify-center shrink-0 transition-colors">
+                          <Folder className="w-4 h-4" />
                         </div>
                         <div className="min-w-0 flex-1">
                           <p
@@ -520,26 +651,19 @@ export function ClienteStFolderExplorer({
                             {(folder.subfolder_count ?? 0) > 0 && (
                               <span>
                                 {folder.subfolder_count}{" "}
-                                {folder.subfolder_count === 1
-                                  ? "carpeta"
-                                  : "carpetas"}{" "}
-                                •
+                                {folder.subfolder_count === 1 ? "carpeta" : "carpetas"} •
                               </span>
                             )}
                             <span>
                               {folder.file_count ?? 0}{" "}
-                              {(folder.file_count ?? 0) === 1
-                                ? "archivo"
-                                : "archivos"}
+                              {(folder.file_count ?? 0) === 1 ? "archivo" : "archivos"}
                             </span>
                             {(folder.total_size_bytes ?? 0) > 0 && (
                               <span>• {formatFileSize(folder.total_size_bytes)}</span>
                             )}
                           </div>
 
-                          {(folder.sede_nombre ||
-                            folder.osi ||
-                            (!isMonthRoot && folder.mes_servicio)) && (
+                          {(folder.sede_nombre || folder.osi || folder.mes_servicio) && (
                             <div className="flex flex-wrap items-center gap-1 mt-1.5">
                               {folder.sede_nombre && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 px-1.5 py-0.5 rounded">
@@ -552,7 +676,7 @@ export function ClienteStFolderExplorer({
                                   {folder.osi}
                                 </span>
                               )}
-                              {!isMonthRoot && folder.mes_servicio && (
+                              {folder.mes_servicio && (
                                 <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">
                                   {formatMesServicioLabel(folder.mes_servicio, true)}
                                 </span>
@@ -561,9 +685,9 @@ export function ClienteStFolderExplorer({
                           )}
                         </div>
                       </button>
-                    );
-                  })}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
