@@ -230,8 +230,10 @@ export function ClienteServiciosTecnicos({
       {subView === "carpetas" && hasStandaloneFolders ? (
         <ClienteStFolderExplorer
           initialRootFolders={standaloneFolders}
-          title="Carpetas y Documentos"
-          subtitle="Archivos de soporte, hojas de cálculo, presentaciones y anexos de Servicios Técnicos"
+          availableSedes={stDocumentosOverview?.sedes || []}
+          showSedeFilter={showSedeFilter}
+          title="Carpetas y Documentos por Mes / OSI"
+          subtitle="Servicios técnicos organizados por mes, OSI y sede"
         />
       ) : (
         <>

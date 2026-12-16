@@ -7,6 +7,57 @@ export type StFileCategory =
   | "archive"
   | "other";
 
+const MONTH_NAMES_ES = [
+  "Enero",
+  "Febrero",
+  "Marzo",
+  "Abril",
+  "Mayo",
+  "Junio",
+  "Julio",
+  "Agosto",
+  "Septiembre",
+  "Octubre",
+  "Noviembre",
+  "Diciembre",
+];
+
+const MONTH_SHORT_ES = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+];
+
+export function isValidMesServicio(mes?: string | null): mes is string {
+  return Boolean(mes && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes.trim()));
+}
+
+export function formatMesServicioLabel(
+  mes?: string | null,
+  short = false,
+): string {
+  if (!isValidMesServicio(mes)) return "";
+  const [yearStr, monthStr] = mes.trim().split("-");
+  const idx = Number(monthStr) - 1;
+  const label = short ? MONTH_SHORT_ES[idx] : MONTH_NAMES_ES[idx];
+  return label ? `${label} ${yearStr}` : mes;
+}
+
+export function isMonthFolderName(name?: string | null): string | null {
+  if (!name) return null;
+  const match = name.trim().match(/^(\d{4}-(0[1-9]|1[0-2]))(\b|\s|—|-|_)/);
+  return match ? match[1] : null;
+}
+
 export function formatFileSize(bytes: number | null | undefined): string {
   const n = Number(bytes || 0);
   if (!Number.isFinite(n) || n <= 0) return "0 B";

@@ -2145,9 +2145,12 @@ export interface StCarpetaRow {
   nombre: string;
   modulo: string | null;
   osi: string | null;
+  mes_servicio: string | null;
   visible_cliente: boolean;
   created_at: string;
   updated_at: string;
+  sede_nombre?: string | null;
+  available_sede_ids?: number[];
   file_count?: number;
   subfolder_count?: number;
   total_size_bytes?: number;

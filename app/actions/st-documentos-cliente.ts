@@ -2,54 +2,165 @@
 
 import { createAdminClient } from "@/utils/supabase/server";
 import { getClienteSession } from "@/app/actions/cliente-portal";
+import { isMonthFolderName } from "@/lib/st-documentos-utils";
 import type { StArchivoRow, StCarpetaRow } from "@/types";
 
-interface ClienteScope {
+export interface ClienteScope {
   empresa_id: number;
   id_sede: number[] | null;
   id_ciudad: number | null;
 }
 
-function isFolderAllowedForScope(
-  folder: {
-    id_empresa: number;
-    id_sede: number | null;
-    id_ciudad: number | null;
-    visible_cliente: boolean;
-  },
-  scope: ClienteScope,
-): boolean {
-  if (Number(folder.id_empresa) !== scope.empresa_id) return false;
-  if (!folder.visible_cliente) return false;
-
-  // Folders with no sede/ciudad restriction are visible to the whole company
-  if (scope.id_sede && scope.id_sede.length > 0) {
-    if (folder.id_sede != null && !scope.id_sede.includes(Number(folder.id_sede))) {
-      return false;
-    }
-  } else if (scope.id_ciudad) {
-    if (folder.id_ciudad != null && Number(folder.id_ciudad) !== scope.id_ciudad) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-export interface ClienteStDocumentosOverview {
-  /** Number of visible supporting files per st_portal_cliente_reportes.id */
-  reportFileCounts: Record<string, number>;
-  /** Standalone root folders (not tied to a specific report) visible to this client */
-  standaloneRootFolders: StCarpetaRow[];
-  /** Total visible supporting files across all standalone folders */
-  totalStandaloneFiles: number;
+interface ResolvedFolderMeta {
+  folder: StCarpetaRow;
+  rootId: string;
+  effectiveSede: number | null;
+  effectiveCiudad: number | null;
+  effectiveReporte: string | null;
+  effectiveMes: string | null;
+  /** True when the folder's own/inherited sede/ciudad satisfies the client's scope */
+  directlyAllowedFiles: boolean;
+  /** True when either directlyAllowedFiles OR it is an ancestor container (e.g. Month folder) of a directly allowed folder */
+  navigable: boolean;
 }
 
 /**
- * Purely additive overview of Servicios Técnicos folders & supporting files
- * for the authenticated client portal user. Gracefully returns empty results
- * if tables are empty or unavailable.
+ * Resolves effective inherited sede/ciudad/reporte/mes across the folder tree and
+ * enforces strict sede/ciudad isolation:
+ * - Sede-scoped clients ONLY see folders assigned to their sede(s) (plus shared Month
+ *   container folders that hold at least one folder for their sede).
+ * - Company-wide clients see all visible folders for their company.
  */
+function buildScopedFolderGraph(
+  rawFolders: StCarpetaRow[],
+  scope: ClienteScope,
+  sedeNameById: Map<number, string>,
+): Map<string, ResolvedFolderMeta> {
+  const visibleById = new Map<string, StCarpetaRow>();
+  for (const f of rawFolders) {
+    if (Number(f.id_empresa) === scope.empresa_id && f.visible_cliente) {
+      visibleById.set(f.id, f);
+    }
+  }
+
+  const metaById = new Map<string, ResolvedFolderMeta>();
+
+  for (const f of visibleById.values()) {
+    let curr: StCarpetaRow | undefined = f;
+    let validChain = true;
+    let root = f;
+    let effectiveSede: number | null = null;
+    let effectiveCiudad: number | null = null;
+    let effectiveReporte: string | null = null;
+    let effectiveMes: string | null = null;
+    let depth = 0;
+
+    while (curr && depth < 32) {
+      if (!visibleById.has(curr.id)) {
+        validChain = false;
+        break;
+      }
+      root = curr;
+      if (effectiveSede == null && curr.id_sede != null) {
+        effectiveSede = Number(curr.id_sede);
+      }
+      if (effectiveCiudad == null && curr.id_ciudad != null) {
+        effectiveCiudad = Number(curr.id_ciudad);
+      }
+      if (!effectiveReporte && curr.id_reporte) {
+        effectiveReporte = curr.id_reporte;
+      }
+      if (!effectiveMes) {
+        effectiveMes = curr.mes_servicio || isMonthFolderName(curr.nombre);
+      }
+      curr = curr.parent_id ? visibleById.get(curr.parent_id) : undefined;
+      depth++;
+    }
+
+    if (!validChain) continue;
+
+    let directlyAllowed = true;
+    if (scope.id_sede && scope.id_sede.length > 0) {
+      directlyAllowed =
+        effectiveSede != null && scope.id_sede.includes(effectiveSede);
+    } else if (scope.id_ciudad) {
+      directlyAllowed =
+        effectiveCiudad != null && effectiveCiudad === scope.id_ciudad;
+    }
+
+    const enriched: StCarpetaRow = {
+      ...f,
+      id_sede: effectiveSede,
+      id_ciudad: effectiveCiudad,
+      mes_servicio: effectiveMes,
+      sede_nombre:
+        effectiveSede != null ? sedeNameById.get(effectiveSede) || null : null,
+    };
+
+    metaById.set(f.id, {
+      folder: enriched,
+      rootId: root.id,
+      effectiveSede,
+      effectiveCiudad,
+      effectiveReporte,
+      effectiveMes,
+      directlyAllowedFiles: directlyAllowed,
+      navigable: directlyAllowed,
+    });
+  }
+
+  // Mark shared container ancestors (e.g. Month folders with id_sede = null) as navigable
+  // ONLY if they contain at least one directlyAllowed descendant (and don't already belong to a different sede!)
+  for (const meta of metaById.values()) {
+    if (!meta.directlyAllowedFiles) continue;
+    let parentId = meta.folder.parent_id;
+    let depth = 0;
+    while (parentId && depth < 32) {
+      const parentMeta = metaById.get(parentId);
+      if (!parentMeta) break;
+      // Only unlock containers that aren't explicitly locked to a different sede/ciudad
+      const conflictsWithSede =
+        scope.id_sede &&
+        scope.id_sede.length > 0 &&
+        parentMeta.effectiveSede != null &&
+        !scope.id_sede.includes(parentMeta.effectiveSede);
+      const conflictsWithCiudad =
+        !scope.id_sede?.length &&
+        scope.id_ciudad &&
+        parentMeta.effectiveCiudad != null &&
+        parentMeta.effectiveCiudad !== scope.id_ciudad;
+
+      if (conflictsWithSede || conflictsWithCiudad) break;
+      parentMeta.navigable = true;
+      parentId = parentMeta.folder.parent_id;
+      depth++;
+    }
+  }
+
+  return metaById;
+}
+
+function sortClientFolders(list: StCarpetaRow[]): StCarpetaRow[] {
+  return [...list].sort((a, b) => {
+    const aMonthRoot = isMonthFolderName(a.nombre);
+    const bMonthRoot = isMonthFolderName(b.nombre);
+    if (aMonthRoot && bMonthRoot) {
+      return bMonthRoot.localeCompare(aMonthRoot);
+    }
+    if (Boolean(aMonthRoot) !== Boolean(bMonthRoot)) {
+      return aMonthRoot ? -1 : 1;
+    }
+    return a.nombre.localeCompare(b.nombre, "es");
+  });
+}
+
+export interface ClienteStDocumentosOverview {
+  reportFileCounts: Record<string, number>;
+  standaloneRootFolders: StCarpetaRow[];
+  totalStandaloneFiles: number;
+  sedes: { id: number; nombre: string }[];
+}
+
 export async function getClienteStDocumentosOverview(): Promise<{
   data: ClienteStDocumentosOverview;
   error?: string;
@@ -58,6 +169,7 @@ export async function getClienteStDocumentosOverview(): Promise<{
     reportFileCounts: {},
     standaloneRootFolders: [],
     totalStandaloneFiles: 0,
+    sedes: [],
   };
 
   const session = await getClienteSession();
@@ -68,31 +180,50 @@ export async function getClienteStDocumentosOverview(): Promise<{
   try {
     const supabase = await createAdminClient();
 
-    const [{ data: folders, error: foldersError }, { data: files, error: filesError }] =
-      await Promise.all([
-        supabase
-          .from("st_carpetas")
-          .select(
-            "id, id_empresa, id_sede, id_ciudad, id_reporte, parent_id, nombre, modulo, osi, visible_cliente, created_at, updated_at",
-          )
-          .eq("id_empresa", session.empresa_id)
-          .eq("visible_cliente", true)
-          .order("nombre", { ascending: true }),
-        supabase
-          .from("st_archivos")
-          .select("id, carpeta_id, size_bytes")
-          .eq("id_empresa", session.empresa_id)
-          .eq("visible_cliente", true)
-          .is("deleted_at", null),
-      ]);
+    const [
+      { data: folders, error: foldersError },
+      { data: files, error: filesError },
+      { data: sedesData },
+    ] = await Promise.all([
+      supabase
+        .from("st_carpetas")
+        .select(
+          "id, id_empresa, id_sede, id_ciudad, id_reporte, parent_id, nombre, modulo, osi, mes_servicio, visible_cliente, created_at, updated_at",
+        )
+        .eq("id_empresa", session.empresa_id)
+        .eq("visible_cliente", true),
+      supabase
+        .from("st_archivos")
+        .select("id, carpeta_id, size_bytes")
+        .eq("id_empresa", session.empresa_id)
+        .eq("visible_cliente", true)
+        .is("deleted_at", null),
+      supabase
+        .from("empresa_sedes")
+        .select("id, nombre_sede")
+        .eq("id_empresa", session.empresa_id)
+        .eq("esta_activo", true)
+        .order("nombre_sede", { ascending: true }),
+    ]);
 
     if (foldersError || filesError) {
-      const msg = String(foldersError?.message || filesError?.message || "").toLowerCase();
+      const msg = String(
+        foldersError?.message || filesError?.message || "",
+      ).toLowerCase();
       if (msg.includes("st_carpetas") || msg.includes("st_archivos")) {
         return { data: empty };
       }
-      return { data: empty, error: foldersError?.message || filesError?.message };
+      return {
+        data: empty,
+        error: foldersError?.message || filesError?.message,
+      };
     }
+
+    const sedesList = (sedesData || []).map((s) => ({
+      id: Number(s.id),
+      nombre: s.nombre_sede || "",
+    }));
+    const sedeNameById = new Map(sedesList.map((s) => [s.id, s.nombre]));
 
     const scope: ClienteScope = {
       empresa_id: session.empresa_id,
@@ -100,90 +231,85 @@ export async function getClienteStDocumentosOverview(): Promise<{
       id_ciudad: session.id_ciudad ?? null,
     };
 
-    const allowedFolders = (folders || []).filter((f) =>
-      isFolderAllowedForScope(f, scope),
+    const metaById = buildScopedFolderGraph(
+      (folders || []) as StCarpetaRow[],
+      scope,
+      sedeNameById,
     );
-    const folderById = new Map(allowedFolders.map((f) => [f.id, f]));
-
-    // Ensure every folder's ancestor chain is also allowed
-    const validFolderIds = new Set<string>();
-    const rootIdForFolder = new Map<string, string>();
-    const reporteIdForFolder = new Map<string, string | null>();
-
-    for (const f of allowedFolders) {
-      let curr: (typeof allowedFolders)[number] | undefined = f;
-      let valid = true;
-      let root = f;
-      let inheritedReporteId: string | null = f.id_reporte;
-      let depth = 0;
-
-      while (curr && depth < 32) {
-        if (!folderById.has(curr.id)) {
-          valid = false;
-          break;
-        }
-        root = curr;
-        if (!inheritedReporteId && curr.id_reporte) {
-          inheritedReporteId = curr.id_reporte;
-        }
-        curr = curr.parent_id ? folderById.get(curr.parent_id) : undefined;
-        depth++;
-      }
-
-      if (valid) {
-        validFolderIds.add(f.id);
-        rootIdForFolder.set(f.id, root.id);
-        reporteIdForFolder.set(f.id, inheritedReporteId);
-      }
-    }
 
     const fileCountsByRoot = new Map<string, number>();
     const sizeByRoot = new Map<string, number>();
+    const sedesByRoot = new Map<string, Set<number>>();
     const reportFileCounts: Record<string, number> = {};
     let totalStandaloneFiles = 0;
 
-    for (const file of files || []) {
-      if (!validFolderIds.has(file.carpeta_id)) continue;
-      const rootId = rootIdForFolder.get(file.carpeta_id)!;
-      const repId = reporteIdForFolder.get(file.carpeta_id);
+    for (const meta of metaById.values()) {
+      if (meta.navigable && meta.effectiveSede != null) {
+        const set = sedesByRoot.get(meta.rootId) || new Set<number>();
+        set.add(meta.effectiveSede);
+        sedesByRoot.set(meta.rootId, set);
+      }
+    }
 
-      fileCountsByRoot.set(rootId, (fileCountsByRoot.get(rootId) || 0) + 1);
+    for (const file of files || []) {
+      const meta = metaById.get(file.carpeta_id);
+      if (!meta || !meta.directlyAllowedFiles) continue;
+
+      fileCountsByRoot.set(
+        meta.rootId,
+        (fileCountsByRoot.get(meta.rootId) || 0) + 1,
+      );
       sizeByRoot.set(
-        rootId,
-        (sizeByRoot.get(rootId) || 0) + Number(file.size_bytes || 0),
+        meta.rootId,
+        (sizeByRoot.get(meta.rootId) || 0) + Number(file.size_bytes || 0),
       );
 
-      if (repId) {
-        reportFileCounts[repId] = (reportFileCounts[repId] || 0) + 1;
+      if (meta.effectiveReporte) {
+        reportFileCounts[meta.effectiveReporte] =
+          (reportFileCounts[meta.effectiveReporte] || 0) + 1;
       } else {
         totalStandaloneFiles++;
       }
     }
 
     const childCountByParent = new Map<string, number>();
-    for (const f of allowedFolders) {
-      if (f.parent_id && validFolderIds.has(f.id)) {
+    for (const meta of metaById.values()) {
+      if (meta.navigable && meta.folder.parent_id) {
         childCountByParent.set(
-          f.parent_id,
-          (childCountByParent.get(f.parent_id) || 0) + 1,
+          meta.folder.parent_id,
+          (childCountByParent.get(meta.folder.parent_id) || 0) + 1,
         );
       }
     }
 
-    const standaloneRootFolders: StCarpetaRow[] = allowedFolders
-      .filter((f) => f.parent_id === null && f.id_reporte === null && validFolderIds.has(f.id))
-      .map((f) => ({
-        ...f,
-        file_count: fileCountsByRoot.get(f.id) || 0,
-        subfolder_count: childCountByParent.get(f.id) || 0,
-        total_size_bytes: sizeByRoot.get(f.id) || 0,
-      }));
+    const standaloneRootFolders = sortClientFolders(
+      Array.from(metaById.values())
+        .filter(
+          (m) =>
+            m.navigable &&
+            m.folder.parent_id === null &&
+            m.folder.id_reporte === null,
+        )
+        .map((m) => ({
+          ...m.folder,
+          available_sede_ids: Array.from(sedesByRoot.get(m.folder.id) || []),
+          file_count: fileCountsByRoot.get(m.folder.id) || 0,
+          subfolder_count: childCountByParent.get(m.folder.id) || 0,
+          total_size_bytes: sizeByRoot.get(m.folder.id) || 0,
+        })),
+    );
+
+    const visibleSedes =
+      scope.id_sede && scope.id_sede.length > 0
+        ? sedesList.filter((s) => scope.id_sede!.includes(s.id))
+        : sedesList;
 
     return {
       data: {
         reportFileCounts,
         standaloneRootFolders,
         totalStandaloneFiles,
+        sedes: visibleSedes,
       },
     };
   } catch (err) {
@@ -199,9 +325,6 @@ export interface ClienteStFolderContents {
   files: StArchivoRow[];
 }
 
-/**
- * Fetch subfolders and files for either a specific carpetaId OR a specific reporteId.
- */
 export async function getClienteStFolderContents(params: {
   folderId?: string | null;
   reporteId?: string | null;
@@ -219,136 +342,197 @@ export async function getClienteStFolderContents(params: {
       id_ciudad: session.id_ciudad ?? null,
     };
 
-    const { data: allFolders, error: fErr } = await supabase
-      .from("st_carpetas")
-      .select(
-        "id, id_empresa, id_sede, id_ciudad, id_reporte, parent_id, nombre, modulo, osi, visible_cliente, created_at, updated_at",
-      )
-      .eq("id_empresa", session.empresa_id)
-      .eq("visible_cliente", true)
-      .order("nombre", { ascending: true });
+    const [{ data: allFolders, error: fErr }, { data: sedesData }, { data: allFiles }] =
+      await Promise.all([
+        supabase
+          .from("st_carpetas")
+          .select(
+            "id, id_empresa, id_sede, id_ciudad, id_reporte, parent_id, nombre, modulo, osi, mes_servicio, visible_cliente, created_at, updated_at",
+          )
+          .eq("id_empresa", session.empresa_id)
+          .eq("visible_cliente", true),
+        supabase
+          .from("empresa_sedes")
+          .select("id, nombre_sede")
+          .eq("id_empresa", session.empresa_id)
+          .eq("esta_activo", true),
+        supabase
+          .from("st_archivos")
+          .select("carpeta_id, size_bytes")
+          .eq("id_empresa", session.empresa_id)
+          .eq("visible_cliente", true)
+          .is("deleted_at", null),
+      ]);
 
     if (fErr) {
       return { data: null, error: fErr.message };
     }
 
-    const allowedFolders = (allFolders || []).filter((f) =>
-      isFolderAllowedForScope(f, scope),
+    const sedeNameById = new Map(
+      (sedesData || []).map((s) => [Number(s.id), s.nombre_sede || ""]),
     );
-    const folderById = new Map(allowedFolders.map((f) => [f.id, f]));
 
-    let targetFolder: StCarpetaRow | null = null;
+    const metaById = buildScopedFolderGraph(
+      (allFolders || []) as StCarpetaRow[],
+      scope,
+      sedeNameById,
+    );
+
+    const navigableFolders = Array.from(metaById.values())
+      .filter((m) => m.navigable)
+      .map((m) => m.folder);
+
+    let targetMeta: ResolvedFolderMeta | null = null;
     let subfolders: StCarpetaRow[] = [];
     let files: StArchivoRow[] = [];
     const breadcrumbs: { id: string; nombre: string }[] = [];
 
     if (params.folderId) {
-      const found = folderById.get(params.folderId);
-      if (!found) {
+      const found = metaById.get(params.folderId);
+      if (!found || !found.navigable) {
         return { data: null, error: "Carpeta no encontrada o sin acceso" };
       }
 
-      // Build breadcrumbs up to root and verify every ancestor is allowed
-      let curr: (typeof allowedFolders)[number] | undefined = found;
+      let curr: ResolvedFolderMeta | undefined = found;
       let depth = 0;
       while (curr && depth < 32) {
-        breadcrumbs.unshift({ id: curr.id, nombre: curr.nombre });
-        if (curr.parent_id && !folderById.has(curr.parent_id)) {
-          return { data: null, error: "Sin acceso a esta carpeta" };
-        }
-        curr = curr.parent_id ? folderById.get(curr.parent_id) : undefined;
+        breadcrumbs.unshift({ id: curr.folder.id, nombre: curr.folder.nombre });
+        curr = curr.folder.parent_id
+          ? metaById.get(curr.folder.parent_id)
+          : undefined;
         depth++;
       }
 
-      targetFolder = found;
-      subfolders = allowedFolders.filter((f) => f.parent_id === found.id);
-
-      const { data: folderFiles, error: filesErr } = await supabase
-        .from("st_archivos")
-        .select(
-          "id, carpeta_id, id_empresa, nombre, mime_type, size_bytes, sha256, es_informe_principal, visible_cliente, created_at, updated_at",
-        )
-        .eq("carpeta_id", found.id)
-        .eq("id_empresa", session.empresa_id)
-        .eq("visible_cliente", true)
-        .is("deleted_at", null)
-        .order("es_informe_principal", { ascending: false })
-        .order("nombre", { ascending: true });
-
-      if (filesErr) {
-        return { data: null, error: filesErr.message };
-      }
-      files = (folderFiles || []) as StArchivoRow[];
-    } else if (params.reporteId) {
-      // Find root folder(s) attached to this report
-      const reportRoots = allowedFolders.filter(
-        (f) => f.id_reporte === params.reporteId && f.parent_id === null,
+      targetMeta = found;
+      subfolders = navigableFolders.filter(
+        (f) => f.parent_id === found.folder.id,
       );
 
-      if (reportRoots.length === 1) {
-        const root = reportRoots[0];
-        targetFolder = root;
-        breadcrumbs.push({ id: root.id, nombre: root.nombre });
-        subfolders = allowedFolders.filter((f) => f.parent_id === root.id);
-
+      if (found.directlyAllowedFiles) {
         const { data: folderFiles, error: filesErr } = await supabase
           .from("st_archivos")
           .select(
             "id, carpeta_id, id_empresa, nombre, mime_type, size_bytes, sha256, es_informe_principal, visible_cliente, created_at, updated_at",
           )
-          .eq("carpeta_id", root.id)
+          .eq("carpeta_id", found.folder.id)
           .eq("id_empresa", session.empresa_id)
           .eq("visible_cliente", true)
           .is("deleted_at", null)
           .order("es_informe_principal", { ascending: false })
           .order("nombre", { ascending: true });
 
-        if (filesErr) {
-          return { data: null, error: filesErr.message };
-        }
+        if (filesErr) return { data: null, error: filesErr.message };
         files = (folderFiles || []) as StArchivoRow[];
+      }
+    } else if (params.reporteId) {
+      const reportRoots = navigableFolders.filter(
+        (f) => f.id_reporte === params.reporteId && f.parent_id === null,
+      );
+
+      if (reportRoots.length === 1) {
+        const rootMeta = metaById.get(reportRoots[0].id)!;
+        targetMeta = rootMeta;
+        breadcrumbs.push({
+          id: rootMeta.folder.id,
+          nombre: rootMeta.folder.nombre,
+        });
+        subfolders = navigableFolders.filter(
+          (f) => f.parent_id === rootMeta.folder.id,
+        );
+
+        if (rootMeta.directlyAllowedFiles) {
+          const { data: folderFiles, error: filesErr } = await supabase
+            .from("st_archivos")
+            .select(
+              "id, carpeta_id, id_empresa, nombre, mime_type, size_bytes, sha256, es_informe_principal, visible_cliente, created_at, updated_at",
+            )
+            .eq("carpeta_id", rootMeta.folder.id)
+            .eq("id_empresa", session.empresa_id)
+            .eq("visible_cliente", true)
+            .is("deleted_at", null)
+            .order("es_informe_principal", { ascending: false })
+            .order("nombre", { ascending: true });
+
+          if (filesErr) return { data: null, error: filesErr.message };
+          files = (folderFiles || []) as StArchivoRow[];
+        }
       } else {
         subfolders = reportRoots;
-        files = [];
       }
     } else {
-      subfolders = allowedFolders.filter(
+      subfolders = navigableFolders.filter(
         (f) => f.parent_id === null && f.id_reporte === null,
       );
-      files = [];
     }
 
-    // Attach direct file/subfolder counts to each subfolder for clean UI badges
+    // Compute scoped recursive file counts & sedes per subfolder
     if (subfolders.length > 0) {
-      const subIds = subfolders.map((s) => s.id);
-      const { data: subFiles } = await supabase
-        .from("st_archivos")
-        .select("carpeta_id, size_bytes")
-        .in("carpeta_id", subIds)
-        .eq("visible_cliente", true)
-        .is("deleted_at", null);
-
-      const countMap = new Map<string, number>();
-      const sizeMap = new Map<string, number>();
-      for (const sf of subFiles || []) {
-        countMap.set(sf.carpeta_id, (countMap.get(sf.carpeta_id) || 0) + 1);
-        sizeMap.set(
-          sf.carpeta_id,
-          (sizeMap.get(sf.carpeta_id) || 0) + Number(sf.size_bytes || 0),
-        );
+      const directFilesByFolder = new Map<
+        string,
+        { count: number; bytes: number }
+      >();
+      for (const af of allFiles || []) {
+        const fm = metaById.get(af.carpeta_id);
+        if (!fm || !fm.directlyAllowedFiles) continue;
+        const prev = directFilesByFolder.get(af.carpeta_id) || {
+          count: 0,
+          bytes: 0,
+        };
+        prev.count += 1;
+        prev.bytes += Number(af.size_bytes || 0);
+        directFilesByFolder.set(af.carpeta_id, prev);
       }
 
-      subfolders = subfolders.map((s) => ({
-        ...s,
-        file_count: countMap.get(s.id) || 0,
-        subfolder_count: allowedFolders.filter((f) => f.parent_id === s.id).length,
-        total_size_bytes: sizeMap.get(s.id) || 0,
-      }));
+      const childrenByParent = new Map<string, string[]>();
+      for (const nf of navigableFolders) {
+        if (nf.parent_id) {
+          const arr = childrenByParent.get(nf.parent_id) || [];
+          arr.push(nf.id);
+          childrenByParent.set(nf.parent_id, arr);
+        }
+      }
+
+      subfolders = sortClientFolders(
+        subfolders.map((s) => {
+          let totalCount = 0;
+          let totalBytes = 0;
+          const sedeIds = new Set<number>();
+          const queue = [s.id];
+          const seen = new Set<string>([s.id]);
+
+          while (queue.length > 0) {
+            const cid = queue.shift()!;
+            const cm = metaById.get(cid);
+            if (cm?.effectiveSede != null) {
+              sedeIds.add(cm.effectiveSede);
+            }
+            const direct = directFilesByFolder.get(cid);
+            if (direct) {
+              totalCount += direct.count;
+              totalBytes += direct.bytes;
+            }
+            for (const childId of childrenByParent.get(cid) || []) {
+              if (!seen.has(childId)) {
+                seen.add(childId);
+                queue.push(childId);
+              }
+            }
+          }
+
+          return {
+            ...s,
+            available_sede_ids: Array.from(sedeIds),
+            file_count: totalCount,
+            subfolder_count: (childrenByParent.get(s.id) || []).length,
+            total_size_bytes: totalBytes,
+          };
+        }),
+      );
     }
 
     return {
       data: {
-        currentFolder: targetFolder,
+        currentFolder: targetMeta?.folder ?? null,
         breadcrumbs,
         subfolders,
         files,

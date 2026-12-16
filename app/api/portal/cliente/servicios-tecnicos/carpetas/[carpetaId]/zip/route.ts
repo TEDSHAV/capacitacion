@@ -25,7 +25,9 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
 
     const { data: allFolders, error: fErr } = await supabase
       .from("st_carpetas")
-      .select("id, id_empresa, id_sede, id_ciudad, id_reporte, parent_id, nombre, visible_cliente")
+      .select(
+        "id, id_empresa, id_sede, id_ciudad, id_reporte, parent_id, nombre, visible_cliente",
+      )
       .eq("id_empresa", session.empresa_id)
       .eq("visible_cliente", true);
 
@@ -33,22 +35,56 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
       return new NextResponse("Carpeta no encontrada", { status: 404 });
     }
 
-    const root = allFolders.find((f) => f.id === carpetaId);
+    const folderById = new Map(allFolders.map((f) => [f.id, f]));
+    const root = folderById.get(carpetaId);
     if (!root) {
       return new NextResponse("Carpeta no encontrada", { status: 404 });
     }
 
-    if (session.id_sede && session.id_sede.length > 0) {
-      if (root.id_sede != null && !session.id_sede.includes(Number(root.id_sede))) {
-        return new NextResponse("No autorizado para esta sede", { status: 403 });
+    // Helper to resolve inherited sede/ciudad and verify full visible chain
+    const resolveEffectiveScope = (folderId: string) => {
+      let curr = folderById.get(folderId);
+      let effectiveSede: number | null = null;
+      let effectiveCiudad: number | null = null;
+      let depth = 0;
+      while (curr && depth < 32) {
+        if (effectiveSede == null && curr.id_sede != null) {
+          effectiveSede = Number(curr.id_sede);
+        }
+        if (effectiveCiudad == null && curr.id_ciudad != null) {
+          effectiveCiudad = Number(curr.id_ciudad);
+        }
+        if (curr.parent_id) {
+          const next = folderById.get(curr.parent_id);
+          if (!next) return { valid: false, effectiveSede: null, effectiveCiudad: null };
+          curr = next;
+        } else {
+          curr = undefined;
+        }
+        depth++;
       }
-    } else if (session.id_ciudad) {
-      if (root.id_ciudad != null && Number(root.id_ciudad) !== session.id_ciudad) {
-        return new NextResponse("No autorizado para esta ciudad", { status: 403 });
-      }
-    }
+      return { valid: true, effectiveSede, effectiveCiudad };
+    };
 
-    // Collect subtree folder IDs and their relative paths
+    const isDirectlyAllowed = (folderId: string): boolean => {
+      const info = resolveEffectiveScope(folderId);
+      if (!info.valid) return false;
+      if (session.id_sede && session.id_sede.length > 0) {
+        return (
+          info.effectiveSede != null &&
+          session.id_sede.includes(info.effectiveSede)
+        );
+      }
+      if (session.id_ciudad) {
+        return (
+          info.effectiveCiudad != null &&
+          info.effectiveCiudad === session.id_ciudad
+        );
+      }
+      return true;
+    };
+
+    // Collect subtree folder IDs and their relative paths, keeping ONLY folders whose files are allowed for this session's sede/ciudad
     const relPathByFolderId = new Map<string, string>();
     relPathByFolderId.set(root.id, "");
     const queue = [root.id];
@@ -64,11 +100,18 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
       }
     }
 
-    const subtreeIds = Array.from(relPathByFolderId.keys());
+    const allowedFileFolderIds = Array.from(relPathByFolderId.keys()).filter((fid) =>
+      isDirectlyAllowed(fid),
+    );
+
+    if (allowedFileFolderIds.length === 0) {
+      return new NextResponse("No autorizado para esta sede", { status: 403 });
+    }
+
     const { data: files, error: filesErr } = await supabase
       .from("st_archivos")
       .select("id, carpeta_id, nombre, size_bytes, b2_bucket, b2_key")
-      .in("carpeta_id", subtreeIds)
+      .in("carpeta_id", allowedFileFolderIds)
       .eq("id_empresa", session.empresa_id)
       .eq("visible_cliente", true)
       .is("deleted_at", null);
@@ -90,8 +133,7 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
 
     const zip = new JSZip();
 
-    // If linked to an evaluation report, include the generated PDF at the root if not already present
-    if (root.id_reporte) {
+    if (root.id_reporte && isDirectlyAllowed(root.id)) {
       const { data: report } = await supabase
         .from("st_portal_cliente_reportes")
         .select("titulo, codigo_evaluacion, pdf_bucket, pdf_b2_key")

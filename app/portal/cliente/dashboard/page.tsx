@@ -57,6 +57,7 @@ export default async function ClienteDashboardPage() {
         reportFileCounts: {},
         standaloneRootFolders: [],
         totalStandaloneFiles: 0,
+        sedes: [],
       } as ClienteStDocumentosOverview,
     })),
     getClienteHiddenBatches(session.empresa_id).catch(() => ({
@@ -105,6 +106,7 @@ export default async function ClienteDashboardPage() {
     reportFileCounts: {},
     standaloneRootFolders: [],
     totalStandaloneFiles: 0,
+    sedes: [],
   };
   const initialHiddenBatches: HiddenBatchSummary[] = hiddenBatchesResult.data || [];
 

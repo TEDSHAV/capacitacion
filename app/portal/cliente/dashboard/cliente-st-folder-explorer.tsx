@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Archive,
+  Calendar,
   ChevronRight,
   Download,
   Eye,
@@ -14,7 +15,9 @@ import {
   FolderOpen,
   Home,
   Loader2,
+  MapPin,
   Presentation,
+  Search,
   X,
 } from "lucide-react";
 import type { StArchivoRow, StCarpetaRow } from "@/types";
@@ -24,8 +27,10 @@ import {
 } from "@/app/actions/st-documentos-cliente";
 import {
   formatFileSize,
+  formatMesServicioLabel,
   getFileCategory,
   isInlinePreviewable,
+  isMonthFolderName,
   type StFileCategory,
 } from "@/lib/st-documentos-utils";
 import { ClientePdfModal, type ClientePdfModalDoc } from "./cliente-pdf-modal";
@@ -38,18 +43,14 @@ interface PinnedMainPdf {
 }
 
 interface ClienteStFolderExplorerProps {
-  /** Start at a specific folder ID (e.g. standalone client folder) */
   initialFolderId?: string | null;
-  /** Or start at the folder(s) attached to a specific evaluation report */
   reporteId?: string | null;
-  /** Optional root folders list when browsing standalone folders */
   initialRootFolders?: StCarpetaRow[];
-  /** Optional main generated PDF pinned at the top of an evaluation's folder view */
+  availableSedes?: { id: number; nombre: string }[];
+  showSedeFilter?: boolean;
   pinnedMainPdf?: PinnedMainPdf | null;
-  /** Header title when rendered inside a modal or section */
   title?: string;
   subtitle?: string;
-  /** Optional close callback when rendered as a modal */
   onClose?: () => void;
 }
 
@@ -104,6 +105,8 @@ export function ClienteStFolderExplorer({
   initialFolderId = null,
   reporteId = null,
   initialRootFolders,
+  availableSedes = [],
+  showSedeFilter = false,
   pinnedMainPdf = null,
   title,
   subtitle,
@@ -124,6 +127,10 @@ export function ClienteStFolderExplorer({
     !(initialRootFolders && !initialFolderId && !reporteId),
   );
   const [error, setError] = useState<string | null>(null);
+
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedSedeId, setSelectedSedeId] = useState<number | "">("");
+  const [selectedMes, setSelectedMes] = useState<string>("");
 
   const [pdfModal, setPdfModal] = useState<{
     title: string;
@@ -209,10 +216,58 @@ export function ClienteStFolderExplorer({
 
   const currentFolder = contents?.currentFolder ?? null;
   const breadcrumbs = contents?.breadcrumbs ?? [];
-  const subfolders = contents?.subfolders ?? [];
-  const files = contents?.files ?? [];
+  const rawSubfolders = useMemo(
+    () => contents?.subfolders ?? [],
+    [contents?.subfolders],
+  );
+  const rawFiles = useMemo(() => contents?.files ?? [], [contents?.files]);
+
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of rawSubfolders) {
+      const m = isMonthFolderName(f.nombre) || f.mes_servicio;
+      if (m) set.add(m);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [rawSubfolders]);
+
+  const subfolders = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return rawSubfolders.filter((f) => {
+      if (selectedSedeId !== "") {
+        const sid = Number(selectedSedeId);
+        const matchesDirect = f.id_sede === sid;
+        const matchesChild =
+          Array.isArray(f.available_sede_ids) &&
+          f.available_sede_ids.includes(sid);
+        if (!matchesDirect && !matchesChild) return false;
+      }
+      if (selectedMes) {
+        const fm = isMonthFolderName(f.nombre) || f.mes_servicio;
+        if (fm !== selectedMes) return false;
+      }
+      if (!q) return true;
+      return (
+        f.nombre.toLowerCase().includes(q) ||
+        (f.osi && f.osi.toLowerCase().includes(q)) ||
+        (f.sede_nombre && f.sede_nombre.toLowerCase().includes(q))
+      );
+    });
+  }, [rawSubfolders, searchTerm, selectedSedeId, selectedMes]);
+
+  const files = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return rawFiles;
+    return rawFiles.filter((f) => f.nombre.toLowerCase().includes(q));
+  }, [rawFiles, searchTerm]);
 
   const isAtRoot = !activeFolderId;
+  const showFilterBar =
+    !reporteId &&
+    (rawSubfolders.length > 1 ||
+      rawFiles.length > 3 ||
+      (showSedeFilter && availableSedes.length > 1) ||
+      availableMonths.length > 1);
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
@@ -289,6 +344,73 @@ export function ClienteStFolderExplorer({
         </div>
       </div>
 
+      {/* Filter Bar (Search + Sede + Month) */}
+      {showFilterBar && (
+        <div className="px-5 py-3 border-b border-slate-100 bg-white grid grid-cols-1 md:grid-cols-12 gap-2.5">
+          <div className="relative md:col-span-6">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar OSI, carpeta, sede o archivo..."
+              className="w-full h-9 pl-9 pr-8 text-xs text-slate-900 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-orange-400"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {showSedeFilter && availableSedes.length > 1 && (
+            <div className="md:col-span-3">
+              <select
+                value={selectedSedeId}
+                onChange={(e) =>
+                  setSelectedSedeId(e.target.value ? Number(e.target.value) : "")
+                }
+                className="w-full h-9 px-3 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-orange-400"
+              >
+                <option value="">Todas las sedes</option>
+                {availableSedes.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {availableMonths.length > 0 && (
+            <div
+              className={
+                showSedeFilter && availableSedes.length > 1
+                  ? "md:col-span-3"
+                  : "md:col-span-6"
+              }
+            >
+              <select
+                value={selectedMes}
+                onChange={(e) => setSelectedMes(e.target.value)}
+                className="w-full h-9 px-3 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-orange-400"
+              >
+                <option value="">Todos los meses</option>
+                {availableMonths.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMesServicioLabel(m, false)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Body */}
       <div className="p-5 space-y-4">
         {loading ? (
@@ -300,7 +422,7 @@ export function ClienteStFolderExplorer({
           <div className="py-10 text-center text-sm text-rose-600">{error}</div>
         ) : (
           <>
-            {/* Pinned Main Generated PDF (when viewing an evaluation's folder at root) */}
+            {/* Pinned Main Generated PDF */}
             {pinnedMainPdf && isAtRoot && (
               <div className="rounded-xl border border-orange-200/80 bg-orange-50/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -360,43 +482,84 @@ export function ClienteStFolderExplorer({
                   Carpetas ({subfolders.length})
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {subfolders.map((folder) => (
-                    <button
-                      key={folder.id}
-                      type="button"
-                      onClick={() => navigateToFolder(folder.id)}
-                      className="text-left group rounded-xl border border-slate-200/80 hover:border-orange-300 bg-white hover:bg-orange-50/20 p-3.5 transition-all flex items-start gap-3 cursor-pointer"
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200/70 text-amber-600 flex items-center justify-center shrink-0 group-hover:bg-orange-50 group-hover:text-[#EA580C] group-hover:border-orange-200/70 transition-colors">
-                        <Folder className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-slate-900 truncate group-hover:text-[#EA580C] transition-colors">
-                          {folder.nombre}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 mt-1">
-                          {folder.osi && (
-                            <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">
-                              {folder.osi}
-                            </span>
-                          )}
-                          <span>
-                            {folder.file_count ?? 0}{" "}
-                            {(folder.file_count ?? 0) === 1 ? "archivo" : "archivos"}
-                          </span>
-                          {(folder.subfolder_count ?? 0) > 0 && (
-                            <span>
-                              • {folder.subfolder_count}{" "}
-                              {folder.subfolder_count === 1 ? "subcarpeta" : "subcarpetas"}
-                            </span>
-                          )}
-                          {(folder.total_size_bytes ?? 0) > 0 && (
-                            <span>• {formatFileSize(folder.total_size_bytes)}</span>
+                  {subfolders.map((folder) => {
+                    const isMonthRoot = Boolean(isMonthFolderName(folder.nombre));
+
+                    return (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        onClick={() => navigateToFolder(folder.id)}
+                        className={`text-left group rounded-xl border p-3.5 transition-all flex items-start gap-3 cursor-pointer ${
+                          isMonthRoot
+                            ? "border-orange-200/90 bg-orange-50/20 hover:border-orange-400"
+                            : "border-slate-200/80 bg-white hover:border-orange-300 hover:bg-orange-50/20"
+                        }`}
+                      >
+                        <div
+                          className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                            isMonthRoot
+                              ? "bg-orange-100/80 border-orange-200 text-[#EA580C]"
+                              : "bg-amber-50 border-amber-200/70 text-amber-600 group-hover:bg-orange-50 group-hover:text-[#EA580C] group-hover:border-orange-200/70"
+                          }`}
+                        >
+                          {isMonthRoot ? (
+                            <Calendar className="w-5 h-5" />
+                          ) : (
+                            <Folder className="w-5 h-5" />
                           )}
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-slate-900 truncate group-hover:text-[#EA580C] transition-colors">
+                            {folder.nombre}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 mt-1">
+                            {(folder.subfolder_count ?? 0) > 0 && (
+                              <span>
+                                {folder.subfolder_count}{" "}
+                                {folder.subfolder_count === 1
+                                  ? "carpeta"
+                                  : "carpetas"}{" "}
+                                •
+                              </span>
+                            )}
+                            <span>
+                              {folder.file_count ?? 0}{" "}
+                              {(folder.file_count ?? 0) === 1
+                                ? "archivo"
+                                : "archivos"}
+                            </span>
+                            {(folder.total_size_bytes ?? 0) > 0 && (
+                              <span>• {formatFileSize(folder.total_size_bytes)}</span>
+                            )}
+                          </div>
+
+                          {(folder.sede_nombre ||
+                            folder.osi ||
+                            (!isMonthRoot && folder.mes_servicio)) && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                              {folder.sede_nombre && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/80 px-1.5 py-0.5 rounded">
+                                  <MapPin className="w-2.5 h-2.5" />
+                                  {folder.sede_nombre}
+                                </span>
+                              )}
+                              {folder.osi && (
+                                <span className="text-[10px] font-mono font-semibold bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                                  {folder.osi}
+                                </span>
+                              )}
+                              {!isMonthRoot && folder.mes_servicio && (
+                                <span className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">
+                                  {formatMesServicioLabel(folder.mes_servicio, true)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -472,7 +635,7 @@ export function ClienteStFolderExplorer({
               <div className="py-10 flex flex-col items-center justify-center text-center text-slate-500">
                 <FolderOpen className="w-9 h-9 text-slate-300 mb-2" />
                 <p className="text-sm font-medium text-slate-600">
-                  Esta carpeta no contiene archivos visibles aún.
+                  No se encontraron carpetas o archivos con los filtros actuales.
                 </p>
               </div>
             )}

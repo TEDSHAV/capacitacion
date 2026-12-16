@@ -37,23 +37,48 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       return new NextResponse("No autorizado", { status: 403 });
     }
 
-    // Verify parent folder visibility and sede/ciudad scope
-    const { data: folder } = await supabase
+    // Walk folder ancestor chain to verify visibility and resolve inherited sede/ciudad
+    const { data: companyFolders } = await supabase
       .from("st_carpetas")
-      .select("id, id_empresa, id_sede, id_ciudad, visible_cliente")
-      .eq("id", file.carpeta_id)
-      .maybeSingle();
+      .select("id, parent_id, id_empresa, id_sede, id_ciudad, visible_cliente")
+      .eq("id_empresa", session.empresa_id);
 
-    if (!folder || !folder.visible_cliente || Number(folder.id_empresa) !== session.empresa_id) {
+    const folderById = new Map((companyFolders || []).map((f) => [f.id, f]));
+    let curr = folderById.get(file.carpeta_id);
+    if (!curr) {
       return new NextResponse("No autorizado", { status: 403 });
     }
 
+    let effectiveSede: number | null = null;
+    let effectiveCiudad: number | null = null;
+    let depth = 0;
+
+    while (curr && depth < 32) {
+      if (!curr.visible_cliente || Number(curr.id_empresa) !== session.empresa_id) {
+        return new NextResponse("No autorizado", { status: 403 });
+      }
+      if (effectiveSede == null && curr.id_sede != null) {
+        effectiveSede = Number(curr.id_sede);
+      }
+      if (effectiveCiudad == null && curr.id_ciudad != null) {
+        effectiveCiudad = Number(curr.id_ciudad);
+      }
+      if (curr.parent_id) {
+        const next = folderById.get(curr.parent_id);
+        if (!next) return new NextResponse("No autorizado", { status: 403 });
+        curr = next;
+      } else {
+        curr = undefined;
+      }
+      depth++;
+    }
+
     if (session.id_sede && session.id_sede.length > 0) {
-      if (folder.id_sede != null && !session.id_sede.includes(Number(folder.id_sede))) {
+      if (effectiveSede == null || !session.id_sede.includes(effectiveSede)) {
         return new NextResponse("No autorizado para esta sede", { status: 403 });
       }
     } else if (session.id_ciudad) {
-      if (folder.id_ciudad != null && Number(folder.id_ciudad) !== session.id_ciudad) {
+      if (effectiveCiudad == null || effectiveCiudad !== session.id_ciudad) {
         return new NextResponse("No autorizado para esta ciudad", { status: 403 });
       }
     }
