@@ -1151,9 +1151,9 @@ function generateContentSnapshot(
     participante: {
       id: participantId, // Include database participant ID
 
-      name: participant.name.toUpperCase(),
+      name: participant.name.trim().toUpperCase(),
 
-      cedula: participant.idNumber, // Store cédula properly
+      cedula: participant.idNumber.trim(), // Store cédula properly
 
       nacionalidad: participant.nationality || "venezolano",
 
@@ -1335,9 +1335,9 @@ function generateContentSnapshotWithControlNumbers(
     participante: {
       id: participantId, // Include database participant ID
 
-      name: participant.name.toUpperCase(),
+      name: participant.name.trim().toUpperCase(),
 
-      cedula: participant.idNumber, // Store cédula properly
+      cedula: participant.idNumber.trim(), // Store cédula properly
 
       nacionalidad: participant.nationality || "venezolano",
 
@@ -2017,6 +2017,157 @@ export const getCertificateForEdit = cache(async (certificateId: number) => {
 });
 
 /**
+ * Resolve the target `participantes_certificados` row when editing a certificate.
+ * - If the target cédula already exists, link to that participant (and keep
+ *   its name/nationality/active flag in sync) instead of failing on the
+ *   `participantes_certificados_cedula_key` unique constraint.
+ * - If the target cédula is new and no other certificate references the old
+ *   participant, update that participant in place.
+ * - If the old participant is shared by other certificates, insert a new
+ *   participant row so other certificates are never mutated.
+ */
+async function resolveParticipantForCertificateEdit(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  certificateId: number,
+  currentParticipantId: number | null,
+  participant: CertificateParticipant,
+): Promise<{
+  participantId: number;
+  normalizedParticipant: CertificateParticipant;
+}> {
+  const trimmedName = (participant.name || "").trim().toUpperCase();
+  const rawIdNumber = (participant.idNumber || "").trim();
+  const cleanCedula =
+    rawIdNumber.replace(/^[VEve][-\s:]+/, "").trim() || rawIdNumber;
+  const normalizedNationality: "venezolano" | "extranjero" =
+    participant.nationality === "extranjero" ||
+    /^[eE][-\s:]+/.test(rawIdNumber)
+      ? "extranjero"
+      : "venezolano";
+
+  if (!trimmedName || !cleanCedula) {
+    throw new Error("Nombre y cédula del participante son requeridos");
+  }
+
+  const normalizedParticipant: CertificateParticipant = {
+    ...participant,
+    name: trimmedName,
+    idNumber: cleanCedula,
+    nationality: normalizedNationality,
+  };
+
+  const { data: existingByCedula, error: findCedulaError } = await supabase
+    .from("participantes_certificados")
+    .select("id, nombre, cedula, nacionalidad, is_active")
+    .eq("cedula", cleanCedula)
+    .maybeSingle();
+
+  if (findCedulaError) {
+    throw findCedulaError;
+  }
+
+  if (existingByCedula) {
+    const needsSync =
+      existingByCedula.nombre !== trimmedName ||
+      existingByCedula.nacionalidad !== normalizedNationality ||
+      !existingByCedula.is_active;
+
+    if (needsSync) {
+      const { error: syncError } = await supabase
+        .from("participantes_certificados")
+        .update({
+          nombre: trimmedName,
+          nacionalidad: normalizedNationality,
+          is_active: true,
+        })
+        .eq("id", existingByCedula.id);
+
+      if (syncError) {
+        throw syncError;
+      }
+    }
+
+    return {
+      participantId: existingByCedula.id,
+      normalizedParticipant,
+    };
+  }
+
+  let hasOtherCertificates = false;
+  if (currentParticipantId != null) {
+    const { data: otherCerts, error: otherCertsError } = await supabase
+      .from("certificados")
+      .select("id")
+      .eq("id_participante", currentParticipantId)
+      .neq("id", certificateId)
+      .limit(1);
+
+    if (otherCertsError) {
+      throw otherCertsError;
+    }
+    hasOtherCertificates = (otherCerts?.length ?? 0) > 0;
+  }
+
+  if (currentParticipantId != null && !hasOtherCertificates) {
+    const { error: updateError } = await supabase
+      .from("participantes_certificados")
+      .update({
+        nombre: trimmedName,
+        cedula: cleanCedula,
+        nacionalidad: normalizedNationality,
+        is_active: true,
+      })
+      .eq("id", currentParticipantId);
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    return {
+      participantId: currentParticipantId,
+      normalizedParticipant,
+    };
+  }
+
+  const { data: newParticipant, error: insertError } = await supabase
+    .from("participantes_certificados")
+    .insert({
+      nombre: trimmedName,
+      cedula: cleanCedula,
+      nacionalidad: normalizedNationality,
+      is_active: true,
+    })
+    .select("id")
+    .single();
+
+  if (insertError) {
+    if (insertError.code === "23505") {
+      const { data: concurrentParticipant, error: refetchError } =
+        await supabase
+          .from("participantes_certificados")
+          .select("id")
+          .eq("cedula", cleanCedula)
+          .single();
+
+      if (refetchError || !concurrentParticipant) {
+        throw refetchError || insertError;
+      }
+
+      return {
+        participantId: concurrentParticipant.id,
+        normalizedParticipant,
+      };
+    }
+    throw insertError;
+  }
+
+  return {
+    participantId: newParticipant.id,
+    normalizedParticipant,
+  };
+}
+
+/**
  * Update an existing certificate record
  */
 export async function updateCertificateAction(
@@ -2034,7 +2185,7 @@ export async function updateCertificateAction(
     // 1. Get existing certificate to keep control numbers and fallback signature data
     const { data: existingCert, error: getError } = await supabase
       .from("certificados")
-      .select("nro_libro, nro_hoja, nro_linea, nro_control, id_participante, snapshot_contenido")
+      .select("nro_libro, nro_hoja, nro_linea, nro_control, id_participante, nro_osi, snapshot_contenido")
       .eq("id", certificateId)
       .single();
 
@@ -2077,29 +2228,22 @@ export async function updateCertificateAction(
       }
     }
 
-    // 2. Update participant details if they changed
-    const { error: participantUpdateError } = await supabase
-      .from("participantes_certificados")
-      .update({
-        nombre: participant.name.trim().toUpperCase(),
-        cedula: participant.idNumber.trim(),
-        nacionalidad: participant.nationality || "venezolano",
-      })
-      .eq("id", existingCert.id_participante);
+    // 2. Resolve/update participant safely (handles cédula reassignment & shared participants)
+    const {
+      participantId: resolvedParticipantId,
+      normalizedParticipant,
+    } = await resolveParticipantForCertificateEdit(
+      supabase,
+      certificateId,
+      existingCert.id_participante,
+      participant,
+    );
 
-    if (participantUpdateError) {
-      console.warn(
-        "Non-fatal: Failed to update participant details:",
-        participantUpdateError,
-      );
-    }
-
-    // 3. Generate updated snapshot
-    // We use the existing participant ID
+    // 3. Generate updated snapshot using the resolved participant ID
     const updatedSnapshot = generateContentSnapshot(
       updatedCertificateData,
-      participant,
-      existingCert.id_participante,
+      normalizedParticipant,
+      resolvedParticipantId,
     );
 
     // 4. Update the snapshot with the actual control numbers (which we want to preserve)
@@ -2118,6 +2262,7 @@ export async function updateCertificateAction(
     const { error: updateError } = await supabase
       .from("certificados")
       .update({
+        id_participante: resolvedParticipantId,
         id_empresa: certificateData.osi_data?.empresa_id || null,
         id_curso: certificateData.course_topic_data?.id
           ? parseInt(certificateData.course_topic_data.id)
@@ -2205,7 +2350,7 @@ export async function updateCertificateAction(
         const { updateCarnetAction } = await import("./carnets");
         await updateCarnetAction(certificateId, {
           id_certificado: certificateId,
-          id_participante: existingCert.id_participante,
+          id_participante: resolvedParticipantId,
           id_empresa: certificateData.osi_data?.empresa_id || null,
           id_curso: certificateData.course_topic_data?.id
             ? parseInt(certificateData.course_topic_data.id)
@@ -2221,8 +2366,8 @@ export async function updateCertificateAction(
             null,
           fecha_emision: certificateData.date || "",
           fecha_vencimiento: certificateData.fecha_vencimiento || null,
-          nombre_participante: participant.name.toUpperCase(),
-          cedula_participante: participant.idNumber,
+          nombre_participante: normalizedParticipant.name,
+          cedula_participante: normalizedParticipant.idNumber,
           empresa_participante: participant.company || null,
           nro_control: existingCert.nro_control,
           id_plantilla_carnet: certificateData.id_plantilla_carnet,

@@ -35,6 +35,8 @@ import {
   getDocumentFileName,
   getDefaultFirmante,
 } from "@/lib/document-client-utils";
+import { clearSwrModuleCache } from "@/lib/offline/use-swr-cached-data";
+import { clearCachedPortalDataByType } from "@/lib/offline/portal-data-cache";
 
 interface GeneracionCertificadoClientProps {
   user: any;
@@ -957,6 +959,8 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
 
         alert("¡Certificado actualizado exitosamente!");
         clearDraft();
+        clearSwrModuleCache();
+        await clearCachedPortalDataByType("dash_certs").catch(() => {});
         router.push("/dashboard/capacitacion/gestion-certificados");
         return;
       } else {
@@ -1812,6 +1816,8 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
 
       // Wipe the draft for this OSI now that certificates are generated
       clearDraft();
+      clearSwrModuleCache();
+      await clearCachedPortalDataByType("dash_certs").catch(() => {});
 
       // Reset form
       setCertificateData({

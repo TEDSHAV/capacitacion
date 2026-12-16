@@ -665,15 +665,17 @@ export async function updateCarnetAction(
       includeMargin: true,
     });
 
-    // Ensure name is uppercase
+    // Ensure name & cedula are trimmed and uppercase
     const nombre_participante_upper =
-      carnetData.nombre_participante.toUpperCase();
+      carnetData.nombre_participante.trim().toUpperCase();
+    const cedula_participante_clean = carnetData.cedula_participante.trim();
 
     // 3. Prepare snapshot
     const snapshotContent = JSON.stringify({
       ...carnetData,
       id_osi: resolvedOsiId,
       nombre_participante: nombre_participante_upper,
+      cedula_participante: cedula_participante_clean,
       qr_code: qrDataURL,
       updated_at: new Date().toISOString(),
       id_plantilla_carnet: carnetData.id_plantilla_carnet || null,
@@ -689,7 +691,7 @@ export async function updateCarnetAction(
       fecha_emision: carnetData.fecha_emision,
       fecha_vencimiento: carnetData.fecha_vencimiento,
       nombre_participante: nombre_participante_upper,
-      cedula_participante: carnetData.cedula_participante,
+      cedula_participante: cedula_participante_clean,
       empresa_participante: carnetData.empresa_participante,
       qr_code: qrDataURL,
       snapshot_contenido: snapshotContent,
