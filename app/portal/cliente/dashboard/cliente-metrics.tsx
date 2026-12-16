@@ -195,7 +195,7 @@ export function ClienteMetricsCards({
               {stReportsCount.toLocaleString("es-VE")}
             </p>
             <p className="text-xs text-slate-500 mt-1 flex items-center justify-between">
-              <span>Informes disponibles</span>
+              <span>Carpetas disponibles</span>
               <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#EA580C] transition-colors" />
             </p>
           </button>

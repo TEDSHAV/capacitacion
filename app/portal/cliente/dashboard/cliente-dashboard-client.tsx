@@ -8,7 +8,6 @@ import type {
   ClienteCertificateFilters,
   ClienteCertificateRow,
   HiddenBatchSummary,
-  ClienteServicioTecnicoRow,
   ClienteExpirationSummary,
 } from "@/types";
 import {
@@ -49,7 +48,6 @@ interface ClienteDashboardClientProps {
   showSedeFilter?: boolean;
   showCiudadFilter?: boolean;
   initialHiddenBatches?: HiddenBatchSummary[];
-  initialStReports?: ClienteServicioTecnicoRow[];
   stDocumentosOverview?: ClienteStDocumentosOverview;
 }
 
@@ -71,11 +69,10 @@ export function ClienteDashboardClient({
   showSedeFilter = false,
   showCiudadFilter = false,
   initialHiddenBatches = [],
-  initialStReports = [],
   stDocumentosOverview,
 }: ClienteDashboardClientProps) {
   const stStandaloneCount = stDocumentosOverview?.standaloneRootFolders?.length || 0;
-  const hasStReports = initialStReports.length > 0 || stStandaloneCount > 0;
+  const hasStReports = stStandaloneCount > 0;
   const [activeTab, setActiveTab] = useState<PortalTab>("capacitacion");
   const [filters, setFilters] = useState<ClienteCertificateFilters>(DEFAULT_FILTERS);
   const [metrics, setMetrics] = useState<ClienteMetrics>(initialMetrics);
@@ -299,7 +296,7 @@ export function ClienteDashboardClient({
                     : "bg-orange-50 text-[#EA580C] border border-orange-200/70"
                 }`}
               >
-                {initialStReports.length + stStandaloneCount}
+                {stStandaloneCount}
               </span>
             </button>
           )}
@@ -316,7 +313,6 @@ export function ClienteDashboardClient({
       {/* Tab Content */}
       {activeTab === "servicios-tecnicos" && hasStReports ? (
         <ClienteServiciosTecnicos
-          reports={initialStReports}
           showSedeFilter={showSedeFilter}
           stDocumentosOverview={stDocumentosOverview}
         />
@@ -332,7 +328,7 @@ export function ClienteDashboardClient({
           <ClienteMetricsCards
             metrics={metrics}
             expirations={expirations}
-            stReportsCount={initialStReports.length}
+            stReportsCount={stStandaloneCount}
             activeTypeFilter={filters.type}
             activeCourseFilter={filters.courseId}
             onSelectTypeFilter={(nextType) =>

@@ -3,7 +3,6 @@ import {
   getClientePortalQuery,
   getClienteFilterOptions,
   getClienteHiddenBatches,
-  getClienteServiciosTecnicos,
   getClienteUpcomingExpirations,
 } from "@/app/actions/cliente-portal";
 import {
@@ -17,7 +16,6 @@ import type {
   ClienteBatchSummary,
   ClienteFilterOptions,
   HiddenBatchSummary,
-  ClienteServicioTecnicoRow,
   ClienteExpirationSummary,
 } from "@/types";
 import { createClient } from "@/utils/supabase/server";
@@ -39,7 +37,6 @@ export default async function ClienteDashboardPage() {
     portalQueryResult,
     filterOptionsResult,
     expirationsResult,
-    stReportsResult,
     stDocumentosResult,
     hiddenBatchesResult,
     locationNamesResult,
@@ -48,9 +45,6 @@ export default async function ClienteDashboardPage() {
     getClienteFilterOptions(session.empresa_id),
     getClienteUpcomingExpirations(session.empresa_id).catch(() => ({
       data: undefined,
-    })),
-    getClienteServiciosTecnicos(session.empresa_id).catch(() => ({
-      data: [] as ClienteServicioTecnicoRow[],
     })),
     getClienteStDocumentosOverview().catch(() => ({
       data: {
@@ -101,7 +95,6 @@ export default async function ClienteDashboardPage() {
 
   const batches: ClienteBatchSummary[] = portalQueryResult.data?.batches || [];
   const initialTotalCount: number = portalQueryResult.data?.totalCount || 0;
-  const initialStReports: ClienteServicioTecnicoRow[] = stReportsResult.data || [];
   const initialStDocumentos: ClienteStDocumentosOverview = stDocumentosResult.data || {
     reportFileCounts: {},
     standaloneRootFolders: [],
@@ -247,7 +240,6 @@ export default async function ClienteDashboardPage() {
         showSedeFilter={!session.id_sede || (session.id_sede?.length ?? 0) > 1}
         showCiudadFilter={!session.id_sede}
         initialHiddenBatches={initialHiddenBatches}
-        initialStReports={initialStReports}
         stDocumentosOverview={initialStDocumentos}
       />
     </div>

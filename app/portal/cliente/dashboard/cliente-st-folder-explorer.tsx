@@ -510,7 +510,10 @@ export function ClienteStFolderExplorer({
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-slate-900 truncate group-hover:text-[#EA580C] transition-colors">
+                          <p
+                            className="text-sm font-semibold text-slate-900 break-words leading-snug group-hover:text-[#EA580C] transition-colors"
+                            title={folder.nombre}
+                          >
                             {folder.nombre}
                           </p>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 mt-1">
