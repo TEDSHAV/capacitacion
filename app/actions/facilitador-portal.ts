@@ -1328,6 +1328,7 @@ export async function saveParticipants(
     }
 
     revalidatePath("/portal/facilitador/dashboard");
+    revalidatePath(`/portal/facilitador/osi/${osiId}`);
     return { success: true };
   }
 
@@ -1418,6 +1419,7 @@ export async function saveParticipants(
   }
 
   revalidatePath("/portal/facilitador/dashboard");
+  revalidatePath(`/portal/facilitador/osi/${osiId}`);
   revalidatePath("/dashboard/capacitacion/seguimiento-servicios");
   return { success: true };
 }

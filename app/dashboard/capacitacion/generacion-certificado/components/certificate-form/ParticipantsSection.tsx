@@ -91,20 +91,75 @@ export const ParticipantsSection = ({
   };
 
   const handleImportFromPortal = async () => {
-    if (!osiId || !facilitadorId) return;
+    if (!osiId) return;
 
     setIsImporting(true);
     setImportError(null);
 
     try {
-      console.log(`[Import Debug] Requesting participants for OSI: ${osiId}, Facilitador: ${facilitadorId}`);
-      const result = await getOSIParticipants(osiId, facilitadorId);
-      console.log(`[Import Debug] Result:`, result);
-      
+      let result = facilitadorId
+        ? await getOSIParticipants(osiId, facilitadorId)
+        : await getOSIParticipants(osiId);
+
+      // If no participants were found for the selected facilitator, fall back to all portal participants for this OSI
+      if (!result.error && (!result.data || result.data.length === 0) && facilitadorId) {
+        result = await getOSIParticipants(osiId);
+      }
+
       if (result.error) {
         setImportError(result.error);
       } else if (result.data && result.data.length > 0) {
-        const portalParticipants = result.data.map((p: any, index: number) => {
+        const resolveEffectiveScore = (p: any): number => {
+          const toNum = (v: any) =>
+            v !== null && v !== undefined && String(v).trim() !== "" && !isNaN(Number(v))
+              ? Number(v)
+              : null;
+          const sc = toNum(p.score);
+          const pre = toNum(p.score_pre);
+          const post = toNum(p.score_post);
+          const teo = toNum(p.score_teorica);
+          const pra = toNum(p.score_practica);
+          const prom = toNum(p.score_promedio);
+
+          if (p.tipo_evaluacion === "teoria_practica") {
+            if (prom !== null && prom > 0) return prom;
+            if (teo !== null && pra !== null) return Math.round(((teo + pra) / 2) * 100) / 100;
+          }
+          if (p.tipo_evaluacion === "pre_post") {
+            if (post !== null && post > 0) return post;
+          }
+          if (sc !== null && sc > 0) return sc;
+          return post ?? prom ?? teo ?? pre ?? sc ?? 0;
+        };
+
+        // Deduplicate multi-session rows by normalized cedula, preferring final status, positive score, and latest session
+        const bestByKey = new Map<string, any>();
+        for (const p of result.data) {
+          const rawCed = p.cedula ? String(p.cedula).trim() : "";
+          const normCed = rawCed.replace(/^[VEve][-\s]?/, "").replace(/\./g, "").toUpperCase();
+          const key = normCed || `id-${p.id}`;
+          const prev = bestByKey.get(key);
+          if (!prev) {
+            bestByKey.set(key, p);
+            continue;
+          }
+          const prevFinal = prev.status === "final" ? 1 : 0;
+          const currFinal = p.status === "final" ? 1 : 0;
+          const prevScore = resolveEffectiveScore(prev);
+          const currScore = resolveEffectiveScore(p);
+          const prevSes = Number(prev.nro_sesion ?? 1);
+          const currSes = Number(p.nro_sesion ?? 1);
+          if (
+            currFinal > prevFinal ||
+            (currFinal === prevFinal && (currScore > 0 && prevScore === 0)) ||
+            (currFinal === prevFinal && (currScore > 0) === (prevScore > 0) && currSes >= prevSes)
+          ) {
+            bestByKey.set(key, p);
+          }
+        }
+
+        const dedupedRows = Array.from(bestByKey.values());
+        const portalParticipants = dedupedRows.map((p: any, index: number) => {
           const rawCedula = p.cedula ? String(p.cedula).trim() : "";
           const isExtranjero =
             p.nacionalidad === "extranjero" ||
@@ -117,7 +172,7 @@ export const ParticipantsSection = ({
               : `portal-${Date.now()}-${index}-${cleanCedula || index}`,
             name: toTitleCase(p.nombre_apellido || ""),
             idNumber: cleanCedula,
-            score: p.score != null && p.score !== "" ? Number(p.score) : 0,
+            score: resolveEffectiveScore(p),
             score_pre:
               p.score_pre != null && p.score_pre !== ""
                 ? Number(p.score_pre)
@@ -382,7 +437,7 @@ export const ParticipantsSection = ({
               )}
             </div>
           )}
-          {osiId && facilitadorId && (
+          {osiId && (
             <Button
               type="button"
               variant="outline"
@@ -633,6 +688,7 @@ export const ParticipantsSection = ({
                       <div className="flex items-center gap-2">
                         <input
                           type="number"
+                          step="0.5"
                           value={
                             participant.score != null
                               ? participant.score
@@ -640,7 +696,7 @@ export const ParticipantsSection = ({
                           }
                           onChange={(e) => {
                             const val = e.target.value;
-                            const newScore = val === "" ? 0 : parseInt(val, 10);
+                            const newScore = val === "" ? 0 : parseFloat(val);
                             // Validate score range
                             if (isNaN(newScore) || newScore < 0 || newScore > 20) {
                               alert("La calificación debe estar entre 0 y 20");
@@ -655,6 +711,18 @@ export const ParticipantsSection = ({
                           max="20"
                           className="w-16 px-2 py-1 border border-gray-300 rounded focus:ring-1 focus:ring-blue-500"
                         />
+                        {participant.tipo_evaluacion === "pre_post" &&
+                          (participant.score_pre != null || participant.score_post != null) && (
+                            <span className="text-[10px] font-medium text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                              Pre: {participant.score_pre ?? "-"} · Post: {participant.score_post ?? "-"}
+                            </span>
+                          )}
+                        {participant.tipo_evaluacion === "teoria_practica" &&
+                          (participant.score_teorica != null || participant.score_practica != null) && (
+                            <span className="text-[10px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                              Teo: {participant.score_teorica ?? "-"} · Prác: {participant.score_practica ?? "-"}
+                            </span>
+                          )}
                         <span
                           className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${badgeStyles}`}
                         >

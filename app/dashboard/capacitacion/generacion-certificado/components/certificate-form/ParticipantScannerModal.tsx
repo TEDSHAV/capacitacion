@@ -212,13 +212,22 @@ export const ParticipantScannerModal = ({
     const participants: CertificateParticipant[] = extractedParticipants.map(
       (p, index) => {
         const verification = verificationResults.get(p.idNumber);
+        const parsedScore =
+          p.score !== undefined && p.score !== null && String(p.score).trim() !== ""
+            ? Number(p.score)
+            : undefined;
         return {
           id: `temp-${Date.now()}-${index}`,
           name: p.name.trim(),
           idNumber: p.idNumber,
           nationality: p.nationality || "venezolano",
           idType: "cedula",
-          score: p.score ?? 0,
+          score:
+            parsedScore !== undefined && !isNaN(parsedScore)
+              ? parsedScore
+              : mode === "portal"
+                ? undefined
+                : 0,
           seniatVerification: verification,
         };
       },

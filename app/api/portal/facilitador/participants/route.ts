@@ -306,6 +306,7 @@ export async function POST(request: NextRequest) {
     }
 
     revalidatePath("/portal/facilitador/dashboard");
+    revalidatePath(`/portal/facilitador/osi/${osiId}`);
     return NextResponse.json({ success: true });
   }
 
@@ -444,6 +445,7 @@ export async function POST(request: NextRequest) {
   }
 
   revalidatePath("/portal/facilitador/dashboard");
+  revalidatePath(`/portal/facilitador/osi/${osiId}`);
   revalidatePath("/dashboard/capacitacion/seguimiento-servicios");
 
   return NextResponse.json({ success: true });

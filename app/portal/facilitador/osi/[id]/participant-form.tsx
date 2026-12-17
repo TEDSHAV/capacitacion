@@ -168,8 +168,8 @@ export const ParticipantForm = ({
 
   const handleTogglePrePost = (checked: boolean) => {
     setIsPrePostEnabled(checked);
-    setParticipants((prev) =>
-      prev.map((p) => {
+    setParticipants((prev) => {
+      const next = prev.map((p) => {
         if (checked) {
           const postVal = p.score_post !== "" && p.score_post != null ? p.score_post : p.score;
           const preVal = p.score_pre ?? "";
@@ -183,7 +183,7 @@ export const ParticipantForm = ({
             score_post: postVal ?? "",
             score_pre: preVal,
             score_promedio: avg,
-            tipo_evaluacion: "pre_post",
+            tipo_evaluacion: "pre_post" as const,
           };
         } else {
           const fallbackScore =
@@ -198,11 +198,13 @@ export const ParticipantForm = ({
             ...p,
             score: fallbackScore,
             score_promedio: "",
-            tipo_evaluacion: "standard",
+            tipo_evaluacion: "standard" as const,
           };
         }
-      })
-    );
+      });
+      persistLocalDraft(next, checked);
+      return next;
+    });
   };
 
   const steps = useMemo(() => getWizardSteps(), []);
@@ -302,6 +304,59 @@ export const ParticipantForm = ({
   const [participants, setParticipants] = useState<Participant[]>(initialList);
   const [isFinal, setIsFinal] = useState<boolean>(finalizedSessions.has(defaultInitialSession) || initialIsFinal);
   const [hasAcknowledged, setHasAcknowledged] = useState<boolean>(finalizedSessions.has(defaultInitialSession) || initialIsFinal);
+
+  const isDirtyRef = useRef<boolean>(false);
+  const autoSavingRef = useRef<boolean>(false);
+  const draftStorageKey = `facilitador_participants_draft_${osiId}_${selectedSession}`;
+
+  // Restore unsaved sessionStorage draft if the tab was reloaded mid-flow (e.g. mobile camera picker)
+  useEffect(() => {
+    if (isFinal) return;
+    try {
+      const raw = sessionStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.participants) && parsed.participants.length > 0) {
+        const hasAnyData = parsed.participants.some(
+          (p: Participant) => (p.nombre_apellido || "").trim() || (p.cedula || "").trim(),
+        );
+        if (hasAnyData) {
+          setParticipants(parsed.participants);
+          if (typeof parsed.isPrePostEnabled === "boolean" && !evaluacionTeoricaPractica) {
+            setIsPrePostEnabled(parsed.isPrePostEnabled);
+          }
+          isDirtyRef.current = true;
+        }
+      }
+    } catch {}
+    // Only run on mount or session change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey, isFinal]);
+
+  const persistLocalDraft = useCallback(
+    (nextList: Participant[], nextPrePost?: boolean) => {
+      if (isFinal) return;
+      isDirtyRef.current = true;
+      try {
+        sessionStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            participants: nextList,
+            isPrePostEnabled: nextPrePost ?? isPrePostEnabled,
+            updatedAt: Date.now(),
+          }),
+        );
+      } catch {}
+    },
+    [draftStorageKey, isFinal, isPrePostEnabled],
+  );
+
+  const clearLocalDraft = useCallback(() => {
+    isDirtyRef.current = false;
+    try {
+      sessionStorage.removeItem(draftStorageKey);
+    } catch {}
+  }, [draftStorageKey]);
 
   const [clipboardCount, setClipboardCount] = useState<number>(0);
   const [isSyncingEvaluations, setIsSyncingEvaluations] = useState<boolean>(false);
@@ -516,6 +571,7 @@ export const ParticipantForm = ({
       }));
 
       setParticipants(newItems);
+      persistLocalDraft(newItems);
       setParticipantsBySession((prev) => ({
         ...prev,
         [selectedSession]: newItems,
@@ -785,7 +841,144 @@ export const ParticipantForm = ({
   const nextStep = steps[currentStepIndex + 1]?.id;
   const prevStep = steps[currentStepIndex - 1]?.id;
 
+  const buildMappedParticipants = useCallback(
+    (list: Participant[]) => {
+      return list.map((p) => {
+        let qualScore = 0;
+        let computedPromedio: number | null = null;
+
+        if (effectiveEvaluationMode === "teoria_practica") {
+          const t = p.score_teorica !== "" && p.score_teorica != null ? Number(p.score_teorica) : null;
+          const pr = p.score_practica !== "" && p.score_practica != null ? Number(p.score_practica) : null;
+          if (t != null && pr != null && !isNaN(t) && !isNaN(pr)) {
+            computedPromedio = Math.round(((t + pr) / 2) * 100) / 100;
+            qualScore = computedPromedio;
+          } else if (p.score !== "" && p.score != null && !isNaN(Number(p.score))) {
+            qualScore = Number(p.score);
+          }
+          return {
+            nombre_apellido: toTitleCase(p.nombre_apellido.trim()),
+            cedula: p.cedula.trim(),
+            score: qualScore,
+            score_pre: null,
+            score_post: null,
+            score_teorica: t != null && !isNaN(t) ? t : null,
+            score_practica: pr != null && !isNaN(pr) ? pr : null,
+            score_promedio:
+              p.score_promedio !== "" && p.score_promedio != null && !isNaN(Number(p.score_promedio))
+                ? Number(p.score_promedio)
+                : computedPromedio,
+            tipo_evaluacion: "teoria_practica" as const,
+          };
+        }
+
+        if (effectiveEvaluationMode === "pre_post") {
+          const pre = p.score_pre !== "" && p.score_pre != null ? Number(p.score_pre) : null;
+          const post = p.score_post !== "" && p.score_post != null ? Number(p.score_post) : null;
+          if (post != null && !isNaN(post) && (post > 0 || pre == null)) {
+            qualScore = post;
+          } else if (pre != null && !isNaN(pre)) {
+            qualScore = pre;
+          } else if (p.score !== "" && p.score != null && !isNaN(Number(p.score))) {
+            qualScore = Number(p.score);
+          }
+          if (pre != null && post != null && !isNaN(pre) && !isNaN(post) && (pre > 0 || post > 0)) {
+            computedPromedio = Math.round(((pre + post) / 2) * 100) / 100;
+          }
+          return {
+            nombre_apellido: toTitleCase(p.nombre_apellido.trim()),
+            cedula: p.cedula.trim(),
+            score: qualScore,
+            score_pre: pre != null && !isNaN(pre) ? pre : null,
+            score_post: post != null && !isNaN(post) ? post : null,
+            score_teorica: null,
+            score_practica: null,
+            score_promedio:
+              p.score_promedio !== "" && p.score_promedio != null && !isNaN(Number(p.score_promedio))
+                ? Number(p.score_promedio)
+                : computedPromedio,
+            tipo_evaluacion: "pre_post" as const,
+          };
+        }
+
+        qualScore = p.score !== "" && p.score != null && !isNaN(Number(p.score)) ? Number(p.score) : 0;
+        return {
+          nombre_apellido: toTitleCase(p.nombre_apellido.trim()),
+          cedula: p.cedula.trim(),
+          score: qualScore,
+          score_pre: null,
+          score_post: null,
+          score_teorica: null,
+          score_practica: null,
+          score_promedio: null,
+          tipo_evaluacion: "standard" as const,
+        };
+      });
+    },
+    [effectiveEvaluationMode],
+  );
+
+  const autoSaveDraftOnStepLeave = useCallback(async () => {
+    if (isFinal || !isDirtyRef.current || autoSavingRef.current) return;
+    const toSave = participants.filter((p) => p.nombre_apellido.trim() && p.cedula.trim());
+    if (toSave.length === 0) return;
+
+    autoSavingRef.current = true;
+    const mapped = buildMappedParticipants(toSave);
+    setParticipantsBySession((prev) => ({
+      ...prev,
+      [selectedSession]: participants,
+    }));
+
+    try {
+      if (!navigator.onLine) {
+        await enqueueOp(
+          "saveParticipants",
+          `osi_${osiId}_ses_${selectedSession}_participants`,
+          {
+            osiId,
+            facilitadorId,
+            nroSesion: selectedSession,
+            participants: mapped,
+            status: "draft",
+            acknowledged: false,
+          },
+        );
+        setPendingSync(true);
+        clearLocalDraft();
+      } else {
+        const res = await saveParticipants(
+          osiId,
+          facilitadorId,
+          mapped,
+          "draft",
+          false,
+          undefined,
+          selectedSession,
+        );
+        if (res.success) {
+          clearLocalDraft();
+        }
+      }
+    } catch (err) {
+      console.warn("[ParticipantForm] Background draft auto-save failed:", err);
+    } finally {
+      autoSavingRef.current = false;
+    }
+  }, [
+    isFinal,
+    participants,
+    buildMappedParticipants,
+    selectedSession,
+    osiId,
+    facilitadorId,
+    clearLocalDraft,
+  ]);
+
   const goToStep = (stepId: WizardStepId) => {
+    if (activeStep === "participantes" && stepId !== "participantes") {
+      void autoSaveDraftOnStepLeave();
+    }
     setActiveStep(stepId);
     window.scrollTo({ top: 120, behavior: "smooth" });
   };
@@ -1007,6 +1200,7 @@ export const ParticipantForm = ({
     const newParticipants = [...participants];
     newParticipants.splice(index, 1);
     setParticipants(newParticipants);
+    persistLocalDraft(newParticipants);
     setSuccess(null);
   };
 
@@ -1084,6 +1278,7 @@ export const ParticipantForm = ({
 
     newParticipants[index] = updated;
     setParticipants(newParticipants);
+    persistLocalDraft(newParticipants);
     setSuccess(null);
     setError(null);
   };
@@ -1138,50 +1333,15 @@ export const ParticipantForm = ({
 
     const participantsToSave =
       status === "draft"
-        ? participants.filter((p) => p.nombre_apellido && p.cedula)
+        ? participants.filter((p) => p.nombre_apellido.trim() && p.cedula.trim())
         : participants;
 
-    const mappedParticipants = participantsToSave.map((p) => {
-      let qualScore = 0;
-      let computedPromedio: number | null = null;
-      if (effectiveEvaluationMode === "teoria_practica") {
-        const t = p.score_teorica !== "" && p.score_teorica != null ? Number(p.score_teorica) : null;
-        const pr = p.score_practica !== "" && p.score_practica != null ? Number(p.score_practica) : null;
-        if (t != null && pr != null) {
-          computedPromedio = Math.round(((t + pr) / 2) * 100) / 100;
-          qualScore = computedPromedio;
-        } else if (p.score !== "" && p.score != null) {
-          qualScore = Number(p.score);
-        }
-      } else if (effectiveEvaluationMode === "pre_post") {
-        const pre = p.score_pre !== "" && p.score_pre != null ? Number(p.score_pre) : null;
-        const post = p.score_post !== "" && p.score_post != null ? Number(p.score_post) : null;
-        if (post != null && (!isNaN(post) && post > 0 || pre == null)) {
-          qualScore = post;
-        } else if (pre != null && !isNaN(pre)) {
-          qualScore = pre;
-        } else if (p.score !== "" && p.score != null) {
-          qualScore = Number(p.score);
-        }
-        if (pre != null && post != null && !isNaN(pre) && !isNaN(post) && (pre > 0 || post > 0)) {
-          computedPromedio = Math.round(((pre + post) / 2) * 100) / 100;
-        }
-      } else {
-        qualScore = p.score !== "" && p.score != null ? Number(p.score) : 0;
-      }
+    const mappedParticipants = buildMappedParticipants(participantsToSave);
 
-      return {
-        nombre_apellido: toTitleCase(p.nombre_apellido.trim()),
-        cedula: p.cedula,
-        score: qualScore,
-        score_pre: p.score_pre !== "" && p.score_pre != null ? Number(p.score_pre) : null,
-        score_post: p.score_post !== "" && p.score_post != null ? Number(p.score_post) : null,
-        score_teorica: p.score_teorica !== "" && p.score_teorica != null ? Number(p.score_teorica) : null,
-        score_practica: p.score_practica !== "" && p.score_practica != null ? Number(p.score_practica) : null,
-        score_promedio: p.score_promedio !== "" && p.score_promedio != null ? Number(p.score_promedio) : computedPromedio,
-        tipo_evaluacion: effectiveEvaluationMode,
-      };
-    });
+    setParticipantsBySession((prev) => ({
+      ...prev,
+      [selectedSession]: participants,
+    }));
 
     if (!navigator.onLine) {
       try {
@@ -1199,6 +1359,7 @@ export const ParticipantForm = ({
           },
         );
         setPendingSync(true);
+        clearLocalDraft();
         if (status === "final") {
           setIsFinal(true);
           setFinalizedSessions((prev) => new Set(prev).add(selectedSession));
@@ -1228,6 +1389,7 @@ export const ParticipantForm = ({
     );
 
     if (result.success) {
+      clearLocalDraft();
       if (status === "final") {
         setIsFinal(true);
         setFinalizedSessions((prev) => new Set(prev).add(selectedSession));
@@ -1297,14 +1459,14 @@ export const ParticipantForm = ({
 
   const handleAddScannedParticipants = (scanned: CertificateParticipant[]) => {
     const mapped: Participant[] = scanned.map((p) => {
-      const sc = p.score != null ? String(p.score) : "";
+      const sc = p.score != null && String(p.score).trim() !== "" ? String(p.score) : "";
       return {
         nombre_apellido: toTitleCase(p.name),
         cedula: p.idNumber,
         score: sc,
         score_pre: p.score_pre != null ? String(p.score_pre) : "",
-        score_post: p.score_post != null ? String(p.score_post) : sc,
-        score_teorica: p.score_teorica != null ? String(p.score_teorica) : sc,
+        score_post: p.score_post != null ? String(p.score_post) : "",
+        score_teorica: p.score_teorica != null ? String(p.score_teorica) : "",
         score_practica: p.score_practica != null ? String(p.score_practica) : "",
         score_promedio: p.score_promedio != null ? String(p.score_promedio) : "",
         tipo_evaluacion: effectiveEvaluationMode,
@@ -1313,11 +1475,9 @@ export const ParticipantForm = ({
       };
     });
 
-    if (hasOnlyEmptyRow) {
-      setParticipants(mapped);
-    } else {
-      setParticipants([...participants, ...mapped]);
-    }
+    const nextList = hasOnlyEmptyRow ? mapped : [...participants, ...mapped];
+    setParticipants(nextList);
+    persistLocalDraft(nextList);
     setSelectedPortalFile(null);
     setSuccess(null);
     setUploadStatus(mapped.length > 0 ? `✅ ${mapped.length} participante(s) extraídos correctamente con OCR` : null);
