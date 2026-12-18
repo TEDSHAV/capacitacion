@@ -85,6 +85,13 @@ export async function GET(
     const requestedDoc = searchParams.get("doc");
     const isDownload = searchParams.get("download") === "true";
 
+    const createdAtDate =
+      firstCert.created_at ||
+      certificates.find((c: { created_at?: string | null }) => c.created_at)?.created_at ||
+      firstSnapshot?.certificado?.fecha_emision ||
+      firstCert.fecha_emision ||
+      null;
+
     const docRequest = {
       certificates: certificates.map((certItem) => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -125,6 +132,7 @@ export async function GET(
         includeCertificacionCompetencias: !requestedDoc || requestedDoc === "certificacion_competencias",
         includeNotaEntrega: !requestedDoc || requestedDoc === "nota_entrega",
         includeValidacionDatos: requestedDoc === "validacion_datos",
+        documentDate: createdAtDate,
       },
     };
 

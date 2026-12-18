@@ -1,9 +1,6 @@
 "use server";
 
-import {
-  TemplateData,
-  DocumentTemplateProcessor,
-} from "./document-templates-new";
+import { TemplateData } from "./document-templates-new";
 import {
   buildCertificacionCompetenciasHtml,
   buildNotaEntregaHtml,
@@ -40,6 +37,7 @@ export interface DocumentGenerationRequest {
       nombre: string;
       cargo: string;
     };
+    documentDate?: string | null;
   };
 }
 
@@ -151,6 +149,95 @@ const formatCedula = (participant: any): string => {
   return `V-${cleanCedula}`;
 };
 
+const VENEZUELA_TZ = "America/Caracas";
+
+function formatLongSpanishDate(date: Date): string {
+  return date.toLocaleDateString("es-ES", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: VENEZUELA_TZ,
+  });
+}
+
+function parseDateSafe(dateInput?: string | null): Date | null {
+  if (!dateInput) return null;
+  const normalized = dateInput.includes("T") ? dateInput : `${dateInput}T12:00:00Z`;
+  const parsed = new Date(normalized);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Resolve shared OSI metadata and date fields for additional documents.
+ * Uses `options.documentDate` for the header date when provided (revisiting existing batches),
+ * falling back to today's date for initial certificate issuance.
+ */
+async function resolveCommonTemplateFields(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  certificates: any[],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  osiData: any,
+  firmanteData?: { nombre: string; cargo: string },
+  options?: DocumentGenerationRequest["options"],
+) {
+  let cursoNombre = osiData.tema || "";
+  if (osiData.id_curso && !osiData.curso_nombre) {
+    cursoNombre = await resolveCourseName(osiData.id_curso, cursoNombre);
+  } else if (osiData.curso_nombre) {
+    cursoNombre = osiData.curso_nombre;
+  }
+
+  let cityResolved = osiData.ciudad || "";
+  if (!osiData.ciudad && osiData.id_ciudad) {
+    cityResolved = await resolveCityName(osiData.id_ciudad, cityResolved);
+  }
+
+  const todayInCaracas = new Intl.DateTimeFormat("en-CA", {
+    timeZone: VENEZUELA_TZ,
+  }).format(new Date());
+  const executionDate =
+    parseDateSafe(certificates[0]?.execution_date) ??
+    parseDateSafe(todayInCaracas)!;
+
+  const dateComponents = {
+    fecha: formatLongSpanishDate(executionDate),
+    dia: executionDate.toLocaleDateString("es-ES", {
+      day: "numeric",
+      timeZone: VENEZUELA_TZ,
+    }),
+    mes: executionDate.toLocaleDateString("es-ES", {
+      month: "long",
+      timeZone: VENEZUELA_TZ,
+    }),
+    anio: executionDate.toLocaleDateString("es-ES", {
+      year: "numeric",
+      timeZone: VENEZUELA_TZ,
+    }),
+  };
+
+  const headerDate = parseDateSafe(options?.documentDate) ?? new Date();
+  const formattedHeaderDate = formatLongSpanishDate(headerDate);
+
+  return {
+    ...dateComponents,
+    fecha_hoy: formattedHeaderDate,
+    nombre_cliente:
+      osiData.cliente_nombre_empresa || osiData.nombre_empresa || "",
+    titulo_curso:
+      certificates[0]?.course_title || cursoNombre || osiData.tema || "",
+    ciudad: cityResolved,
+    nro_osi: osiData.nro_osi || "",
+    nombre_firmante:
+      firmanteData?.nombre || "DPTO. CAPACITACIÓN / SHA DE VENEZUELA, C.A.",
+    cargo_firmante: firmanteData?.cargo || "Jefe de Capacitación",
+    nombre_recibido: options?.recibidoData?.nombre || "",
+    cargo_recibido: options?.recibidoData?.cargo || "",
+    localidad: osiData.localidad || "",
+    localidad_cliente: osiData.direccion_ejecucion || "",
+    fecha_ejecucion: osiData.fecha_ejecucion || "",
+  };
+}
+
 export async function generateDocumentsServer(
   request: DocumentGenerationRequest,
 ): Promise<DocumentGenerationResult> {
@@ -169,75 +256,16 @@ export async function generateDocumentsServer(
       };
     }
 
-    // Fetch course name if id_curso is available
-    let cursoNombre = osiData.tema || ""; // fallback to tema
-    if (osiData.id_curso && !osiData.curso_nombre) {
-      cursoNombre = await resolveCourseName(osiData.id_curso, cursoNombre);
-    } else if (osiData.curso_nombre) {
-      cursoNombre = osiData.curso_nombre;
-    }
-
-    // Fetch city name if needed
-    let cityResolved = osiData.ciudad || "";
-    if (!osiData.ciudad && osiData.id_ciudad) {
-      cityResolved = await resolveCityName(osiData.id_ciudad, cityResolved);
-    }
-
-    // Prepare template data to match DOCX template structure exactly
-    const defaultFirmante = {
-      nombre: "DPTO. CAPACITACIÓN / SHA DE VENEZUELA, C.A.",
-      cargo: "Jefe de Capacitación",
-    };
-
-    // Use execution date from first certificate if available, fallback to today
-    const executionDateStr =
-      certificates[0]?.execution_date || new Date().toISOString().split("T")[0];
-    const executionDate = new Date(
-      executionDateStr + (executionDateStr.includes("T") ? "" : "T12:00:00Z"),
+    const commonFields = await resolveCommonTemplateFields(
+      certificates,
+      osiData,
+      firmanteData,
+      options,
     );
-
-    const dateComponents = {
-      fecha: executionDate.toLocaleDateString("es-ES", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }),
-      dia: executionDate.getDate().toString(),
-      mes: executionDate.toLocaleDateString("es-ES", { month: "long" }),
-      anio: executionDate.getFullYear().toString(),
-    };
-
-    const today = new Date();
-    const formattedToday = today.toLocaleDateString("es-ES", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
 
     // Create comprehensive template data with exact field names from templates
     const templateData = {
-      // Basic date fields (for certificacion_de_competencias)
-      ...dateComponents,
-      fecha_hoy: formattedToday,
-
-      // OSI and course information
-      nombre_cliente:
-        osiData.cliente_nombre_empresa || osiData.nombre_empresa || "",
-      titulo_curso:
-        certificates[0]?.course_title || cursoNombre || osiData.tema || "", // Use course_title from certificate records first
-      ciudad: cityResolved,
-      nro_osi: osiData.nro_osi || "",
-
-      // Firmante information
-      nombre_firmante: firmanteData?.nombre || defaultFirmante.nombre,
-      cargo_firmante: firmanteData?.cargo || defaultFirmante.cargo,
-
-      // Additional fields for other templates
-      nombre_recibido: options?.recibidoData?.nombre || "",
-      cargo_recibido: options?.recibidoData?.cargo || "",
-      localidad: osiData.localidad || "",
-      localidad_cliente: osiData.direccion_ejecucion || "",
-      fecha_ejecucion: osiData.fecha_ejecucion || "",
+      ...commonFields,
 
       // Detect if Teoría/Práctica applies for this certificate batch
       evaluacion_teorica_practica: certificates.some((cert) => {
@@ -406,60 +434,15 @@ export async function previewDocumentsServer(
       return { success: false, error: "No certificates provided" };
     }
 
-    // Fetch names if needed
-    let cursoNombre = osiData.tema || "";
-    if (osiData.id_curso && !osiData.curso_nombre) {
-      cursoNombre = await resolveCourseName(osiData.id_curso, cursoNombre);
-    } else if (osiData.curso_nombre) {
-      cursoNombre = osiData.curso_nombre;
-    }
-
-    let cityResolved = osiData.ciudad || "";
-    if (!osiData.ciudad && osiData.id_ciudad) {
-      cityResolved = await resolveCityName(osiData.id_ciudad, cityResolved);
-    }
-
-    const executionDateStr =
-      certificates[0]?.execution_date || new Date().toISOString().split("T")[0];
-    const executionDate = new Date(
-      executionDateStr + (executionDateStr.includes("T") ? "" : "T12:00:00Z"),
+    const commonFields = await resolveCommonTemplateFields(
+      certificates,
+      osiData,
+      firmanteData,
+      options,
     );
 
-    const dateComponents = {
-      fecha: executionDate.toLocaleDateString("es-ES", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }),
-      dia: executionDate.getDate().toString(),
-      mes: executionDate.toLocaleDateString("es-ES", { month: "long" }),
-      anio: executionDate.getFullYear().toString(),
-    };
-
-    const today = new Date();
-    const formattedToday = today.toLocaleDateString("es-ES", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
-
     const templateData = {
-      ...dateComponents,
-      fecha_hoy: formattedToday,
-      nombre_cliente:
-        osiData.cliente_nombre_empresa || osiData.nombre_empresa || "",
-      titulo_curso:
-        certificates[0]?.course_title || cursoNombre || osiData.tema || "",
-      ciudad: cityResolved,
-      nro_osi: osiData.nro_osi || "",
-      nombre_firmante:
-        firmanteData?.nombre || "DPTO. CAPACITACIÓN / SHA DE VENEZUELA, C.A.",
-      cargo_firmante: firmanteData?.cargo || "Jefe de Capacitación",
-      nombre_recibido: options?.recibidoData?.nombre || "",
-      cargo_recibido: options?.recibidoData?.cargo || "",
-      localidad: osiData.localidad || "",
-      localidad_cliente: osiData.direccion_ejecucion || "",
-      fecha_ejecucion: osiData.fecha_ejecucion || "",
+      ...commonFields,
       participantes: certificates.map((cert, index) => ({
         index: index + 1,
         nombre_apellido: cert.participant_name || "",

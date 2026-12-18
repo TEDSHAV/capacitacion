@@ -293,6 +293,13 @@ export async function downloadBatchAction(
           : firstCert.snapshot_contenido;
       }
 
+      const createdAtDate =
+        firstCert.created_at ||
+        certificates.find((c) => c.created_at)?.created_at ||
+        firstSnapshot?.certificado?.fecha_emision ||
+        firstCert.fecha_emision ||
+        null;
+
       const docRequest = {
         certificates: certificates.map((c) => {
           let s = null;
@@ -330,6 +337,7 @@ export async function downloadBatchAction(
           includeCertificacionCompetencias: true,
           includeNotaEntrega: true,
           includeValidacionDatos: true,
+          documentDate: createdAtDate,
         },
       };
 
