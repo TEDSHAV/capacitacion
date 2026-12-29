@@ -1010,25 +1010,43 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
         return;
       }
 
+      if (dbResult.failedParticipants && dbResult.failedParticipants.length > 0) {
+        const failedSummary = dbResult.failedParticipants
+          .map((f) => `${f.name}${f.cedula ? ` (${f.cedula})` : ""}: ${f.reason}`)
+          .join("\n");
+        alert(
+          `Advertencia: ${dbResult.failedParticipants.length} participante(s) no se pudieron guardar en la base de datos y serán omitidos de los PDFs:\n${failedSummary}`,
+        );
+      }
+
+      // Align saved entries strictly with what the DB actually inserted (never index raw participants[])
+      const savedEntries = (dbResult.certificateIds || []).map((certId, savedIdx) => {
+        const origIdx = dbResult.savedParticipantIndices?.[savedIdx] ?? savedIdx;
+        return {
+          certificateId: certId,
+          participantId: dbResult.participantIds?.[savedIdx] || 0,
+          controlNumbers: dbResult.certificateNumbers![savedIdx],
+          participant: certificateData.participants[origIdx],
+        };
+      }).filter((e) => Boolean(e.participant && e.controlNumbers));
+
       // Prepare data for additional documents with control numbers
-      const certificateRecords = certificateData.participants.map(
-        (participant, index) => ({
-          participant_name: participant.name,
-          participant_id_number: participant.idNumber,
-          participant_id_type: participant.idType,
-          participant_nationality: participant.nationality,
-          course_title: certificateData.certificate_title,
-          course_subtitle: certificateData.certificate_subtitle,
-          company_name: selectedOSI?.cliente_nombre_empresa || "",
-          osi_number: selectedOSI?.nro_osi || "",
-          city: certificateData.location || "",
-          location: certificateData.location || "",
-          execution_address: selectedOSI?.direccion_ejecucion || "",
-          execution_date: certificateData.date,
-          control_number: dbResult.certificateNumbers![index]?.nro_control,
-          score: participant.score,
-        }),
-      );
+      const certificateRecords = savedEntries.map(({ participant, controlNumbers }) => ({
+        participant_name: participant.name,
+        participant_id_number: participant.idNumber,
+        participant_id_type: participant.idType,
+        participant_nationality: participant.nationality,
+        course_title: certificateData.certificate_title,
+        course_subtitle: certificateData.certificate_subtitle,
+        company_name: selectedOSI?.cliente_nombre_empresa || "",
+        osi_number: selectedOSI?.nro_osi || "",
+        city: certificateData.location || "",
+        location: certificateData.location || "",
+        execution_address: selectedOSI?.direccion_ejecucion || "",
+        execution_date: certificateData.date,
+        control_number: controlNumbers.nro_control,
+        score: participant.score,
+      }));
 
       // Use existing certificate generation
       const { CertificateGenerator } =
@@ -1398,14 +1416,13 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
 
       for (
         let i = 0;
-        i < certificateData.participants.length;
+        i < savedEntries.length;
         i += BATCH_SIZE
       ) {
-        const batch = certificateData.participants.slice(i, i + BATCH_SIZE);
+        const batch = savedEntries.slice(i, i + BATCH_SIZE);
 
-        const batchPromises = batch.map(async (participant, index) => {
-          const actualIndex = i + index;
-          const controlNumbers = dbResult.certificateNumbers![actualIndex];
+        const batchPromises = batch.map(async (entry) => {
+          const { participant, controlNumbers, certificateId } = entry;
 
           try {
             const blob = await certificateGenerator.generateCertificate({
@@ -1415,7 +1432,7 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
               sealImage: selloBase64 || sealImageUrl,
               controlNumbers,
               isPreview: false,
-              certificateId: dbResult.certificateIds![actualIndex],
+              certificateId,
               paperSize: certificateData.paperSize,
               preloadedAssets: {
                 facilitator: facilitatorData,
@@ -1537,19 +1554,34 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
             }
 
             // Generate carnet PDFs concurrently in batches
-            // Only for participants who approved (score >= passing_grade)
+            // Only for saved participants who approved (score >= passing_grade)
             const carnetPassingGrade = certificateData.passing_grade || 14;
-            const carnetEligibleEntries = certificateData.participants
-              .map((participant, index) => ({ participant, index }))
-              .filter(
-                ({ participant }) =>
-                  participant.score !== null &&
-                  participant.score !== undefined &&
-                  participant.score >= carnetPassingGrade,
-              );
+            const isTeoriaPractica = Boolean(
+              selectedCourseTopic?.evaluacion_teorica_practica ||
+                savedEntries.some(
+                  ({ participant }) =>
+                    participant.tipo_evaluacion === "teoria_practica" ||
+                    (participant.score_teorica != null &&
+                      participant.score_practica != null),
+                ),
+            );
+            const carnetEligibleEntries = savedEntries.filter(
+              ({ participant }) => {
+                const scoreToCheck =
+                  isTeoriaPractica && participant.score_promedio != null
+                    ? Number(participant.score_promedio)
+                    : Number(participant.score);
+                return (
+                  scoreToCheck !== null &&
+                  scoreToCheck !== undefined &&
+                  !isNaN(scoreToCheck) &&
+                  scoreToCheck >= carnetPassingGrade
+                );
+              },
+            );
 
             const carnetRequests = carnetEligibleEntries.map(
-              ({ participant, index }) => {
+              ({ participant, certificateId, participantId, controlNumbers }) => {
                 // Use preloaded base64 if available, otherwise use final URL
                 const templateImage =
                   carnetTemplateBase64 || finalCarnetTemplateUrl;
@@ -1557,8 +1589,8 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
                 return {
                   participant,
                   carnetData: {
-                    id_certificado: dbResult.certificateIds![index],
-                    id_participante: dbResult.participantIds?.[index] || 0,
+                    id_certificado: certificateId,
+                    id_participante: participantId,
                     id_empresa: selectedOSI?.empresa_id || null,
                     id_curso: certificateData.course_topic_data?.id
                       ? parseInt(certificateData.course_topic_data.id)
@@ -1577,8 +1609,7 @@ function findBestCourseMatch(osi: CertificateOSI, allCourses: CourseTopic[]): Co
                     nombre_participante: participant.name,
                     cedula_participante: participant.idNumber,
                     empresa_participante: participant.company || null,
-                    nro_control:
-                      dbResult.certificateNumbers![index].nro_control,
+                    nro_control: controlNumbers.nro_control,
                   },
                   templateImage,
                   isPreview: false,

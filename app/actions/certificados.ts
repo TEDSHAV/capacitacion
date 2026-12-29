@@ -93,6 +93,8 @@ export async function saveCertificatesToDatabase(
   certificateIds?: number[];
   participantIds?: number[];
   certificateNumbers?: CertificateWithNumbers[];
+  savedParticipantIndices?: number[];
+  failedParticipants?: { name: string; cedula?: string; reason: string }[];
 }> {
   try {
     const startTime = Date.now();
@@ -255,6 +257,19 @@ export async function saveCertificatesToDatabase(
 
     const certificateNumbers: CertificateWithNumbers[] = [];
 
+    const savedParticipantIndices: number[] = [];
+
+    const failedParticipants: { name: string; cedula?: string; reason: string }[] = [];
+
+    const savedEntries: {
+      participant: CertificateParticipant;
+      index: number;
+      participantId: number;
+      certificateId: number;
+      uuid?: string;
+      numbers: CertificateWithNumbers;
+    }[] = [];
+
     const beforeControlNumbersTime = Date.now();
     // 🚀 USE POSTGRESQL RPC TO GET CONTROL NUMBERS ATOMICALLY - NO MORE RACE CONDITIONS
     let nextControlNumbers = {
@@ -350,24 +365,21 @@ export async function saveCertificatesToDatabase(
           "FAILED: Could not create/update participant:",
           participant.name,
         );
-
-        console.error(
-          "STOPPING certificate creation process due to participant failure",
-        );
+        failedParticipants.push({
+          name: participant.name,
+          cedula: participant.idNumber,
+          reason: "No se pudo crear/actualizar el participante",
+        });
 
         continue; // Skip this participant but continue with others
       }
 
-
-
-      // Store the real database participant ID
-
-      participantIds.push(participantId);
-
       // Generate unique control numbers for this participant with wrapping logic
       // Assuming 10 lines per page (nro_hoja) and 100 pages per book (nro_libro)
       // This MUST match the logic in the database trigger to keep snapshots consistent
-      let currentLine = nextControlNumbers.nro_linea + i;
+      // Use savedEntries.length so skipped participants don't leave gaps
+      const seqOffset = savedEntries.length;
+      let currentLine = nextControlNumbers.nro_linea + seqOffset;
       let currentSheet = nextControlNumbers.nro_hoja;
       let currentBook = nextControlNumbers.nro_libro;
 
@@ -391,7 +403,7 @@ export async function saveCertificatesToDatabase(
         nro_libro: currentBook,
         nro_hoja: currentSheet,
         nro_linea: currentLine,
-        nro_control: nextControlNumbers.nro_control + i,
+        nro_control: nextControlNumbers.nro_control + seqOffset,
       };
 
       // 2. Prepare certificate record data with proper participant ID
@@ -430,7 +442,11 @@ export async function saveCertificatesToDatabase(
         id_plantilla_certificado:
           updatedCertificateData.id_plantilla_certificado || null,
 
-        calificacion: participant.score != null ? Number(participant.score) : 0,
+        // certificados.calificacion is INTEGER in Postgres; exact decimal score is preserved in snapshot_contenido
+        calificacion:
+          participant.score != null && Number.isFinite(Number(participant.score))
+            ? Math.round(Number(participant.score))
+            : 0,
 
         is_active: true, // Default value
 
@@ -502,19 +518,35 @@ export async function saveCertificatesToDatabase(
           participant.name,
           certificateError.message,
         );
+        failedParticipants.push({
+          name: participant.name,
+          cedula: participant.idNumber,
+          reason: certificateError.message || "Error al insertar certificado",
+        });
         continue;
       }
 
 
 
       if (certificateInsert) {
-        certificateIds.push(certificateInsert.id);
-        certificateNumbers.push({
+        const insertedNumbers: CertificateWithNumbers = {
           id: certificateInsert.id,
           nro_libro: certificateInsert.nro_libro,
           nro_hoja: certificateInsert.nro_hoja,
           nro_linea: certificateInsert.nro_linea,
           nro_control: certificateInsert.nro_control,
+        };
+        certificateIds.push(certificateInsert.id);
+        participantIds.push(participantId);
+        certificateNumbers.push(insertedNumbers);
+        savedParticipantIndices.push(i);
+        savedEntries.push({
+          participant,
+          index: i,
+          participantId,
+          certificateId: certificateInsert.id,
+          uuid: certificateInsert.uuid ?? undefined,
+          numbers: insertedNumbers,
         });
 
         // Fix snapshot with actual DB-returned control numbers (trigger overwrites app-supplied values)
@@ -633,21 +665,18 @@ export async function saveCertificatesToDatabase(
           ),
         );
 
-        const carnetEligibleIndices = participants
-          .map((participant, index) => ({ participant, index }))
-          .filter(({ participant }) => {
-            const scoreToCheck =
-              isTeoriaPractica && participant.score_promedio != null
-                ? Number(participant.score_promedio)
-                : Number(participant.score);
-            return (
-              scoreToCheck !== null &&
-              scoreToCheck !== undefined &&
-              !isNaN(scoreToCheck) &&
-              scoreToCheck >= passingGrade
-            );
-          })
-          .map(({ index }) => index);
+        const eligibleSavedEntries = savedEntries.filter(({ participant }) => {
+          const scoreToCheck =
+            isTeoriaPractica && participant.score_promedio != null
+              ? Number(participant.score_promedio)
+              : Number(participant.score);
+          return (
+            scoreToCheck !== null &&
+            scoreToCheck !== undefined &&
+            !isNaN(scoreToCheck) &&
+            scoreToCheck >= passingGrade
+          );
+        });
 
         // Resolve reliable internal id_osi from osi_data or lookup by nro_osi in ejecucion_osi
         let resolvedBatchOsiId: number | null = updatedCertificateData.osi_data?.id
@@ -672,9 +701,9 @@ export async function saveCertificatesToDatabase(
           }
         }
 
-        const carnetDataList = carnetEligibleIndices.map((index) => ({
-          id_certificado: certificateIds[index],
-          id_participante: participantIds[index],
+        const carnetDataList = eligibleSavedEntries.map((entry) => ({
+          id_certificado: entry.certificateId,
+          id_participante: entry.participantId,
           id_empresa: updatedCertificateData.osi_data?.empresa_id || null,
           id_curso: updatedCertificateData.course_topic_data?.id
             ? parseInt(updatedCertificateData.course_topic_data.id)
@@ -690,14 +719,15 @@ export async function saveCertificatesToDatabase(
             null,
           fecha_emision: batchEmissionDate,
           fecha_vencimiento: updatedCertificateData.fecha_vencimiento || null,
-          nombre_participante: participants[index].name,
-          cedula_participante: participants[index].idNumber,
+          nombre_participante: entry.participant.name,
+          cedula_participante: entry.participant.idNumber,
           empresa_participante: updatedCertificateData.osi_data?.cliente_nombre_empresa || null,
-          nro_control: certificateNumbers[index]?.nro_control || 0,
+          nro_control: entry.numbers.nro_control || 0,
+          ...(entry.uuid ? { uuid: entry.uuid } : {}),
         }));
 
-        const carnetCertificateIds = carnetEligibleIndices.map(
-          (i) => certificateIds[i],
+        const carnetCertificateIds = eligibleSavedEntries.map(
+          (entry) => entry.certificateId,
         );
 
         if (carnetDataList.length > 0) {
@@ -800,16 +830,24 @@ export async function saveCertificatesToDatabase(
     }
 
     invalidateOSIBatchesCache();
+    const failedSuffix =
+      failedParticipants.length > 0
+        ? ` (${failedParticipants.length} no se pudieron guardar: ${failedParticipants.map((f) => f.name).join(", ")})`
+        : "";
     return {
       success: true,
 
-      message: `Successfully saved ${certificateIds.length} certificates to database`,
+      message: `Successfully saved ${certificateIds.length} certificates to database${failedSuffix}`,
 
       certificateIds,
 
       participantIds,
 
       certificateNumbers,
+
+      savedParticipantIndices,
+
+      ...(failedParticipants.length > 0 ? { failedParticipants } : {}),
     };
   } catch (error) {
     console.error("FATAL ERROR in saveCertificatesToDatabase:", error);
@@ -2283,7 +2321,10 @@ export async function updateCertificateAction(
           : null,
         id_plantilla_certificado:
           certificateData.id_plantilla_certificado || null,
-        calificacion: participant.score || 0,
+        calificacion:
+          participant.score != null && Number.isFinite(Number(participant.score))
+            ? Math.round(Number(participant.score))
+            : 0,
         snapshot_contenido: finalSnapshot,
         uso_portal_facilitador:
           certificateData.uso_verificacion_facilitador === undefined
@@ -2484,6 +2525,7 @@ export async function updateCertificateScoreAction(
     }
 
     const roundedScore = Math.round(newScore * 10) / 10;
+    const dbScore = Math.round(newScore);
 
     // 2. Patch snapshot JSON score fields (defensive, like batchUpdateCertificatesAction)
     let finalSnapshot = existingCert.snapshot_contenido;
@@ -2504,11 +2546,11 @@ export async function updateCertificateScoreAction(
       }
     }
 
-    // 3. Update the DB record
+    // 3. Update the DB record (certificados.calificacion is INTEGER in Postgres)
     const { error: updateError } = await supabase
       .from("certificados")
       .update({
-        calificacion: roundedScore,
+        calificacion: dbScore,
         updated_by: actorUserId,
         updated_at: new Date().toISOString(),
         ...(finalSnapshot !== existingCert.snapshot_contenido
@@ -3066,6 +3108,7 @@ export async function getBatchCertificateDetailsAction(
         fecha_emision, 
         fecha_vencimiento,
         calificacion,
+        id_participante,
         id_facilitador,
         id_curso,
         id_empresa,
@@ -3209,17 +3252,32 @@ export async function getBatchCertificateDetailsAction(
     const batchCertIds = matchingCerts.map((r: any) => r.id);
     const totalCertificates = batchCertIds.length;
 
+    const certParticipantMap = new Map<number, number | null>();
+    for (const r of matchingCerts) {
+      certParticipantMap.set(r.id, (r as any).id_participante ?? null);
+    }
+
     const existingCarnetCertIds = new Set<number>();
+    let mismatchedCarnets = 0;
     let totalAnyCarnets = 0;
     if (batchCertIds.length > 0) {
       const { data: existingCarnets } = await supabase
         .from("carnets")
-        .select("id, id_certificado, is_active")
+        .select("id, id_certificado, id_participante, is_active")
         .in("id_certificado", batchCertIds);
       totalAnyCarnets = existingCarnets?.length ?? 0;
       for (const c of existingCarnets || []) {
         if (c.is_active && c.id_certificado != null) {
-          existingCarnetCertIds.add(c.id_certificado);
+          const expectedPid = certParticipantMap.get(c.id_certificado);
+          if (
+            expectedPid != null &&
+            c.id_participante != null &&
+            c.id_participante !== expectedPid
+          ) {
+            mismatchedCarnets++;
+          } else {
+            existingCarnetCertIds.add(c.id_certificado);
+          }
         }
       }
     }
@@ -3249,8 +3307,14 @@ export async function getBatchCertificateDetailsAction(
             servicio?.nota_aprobatoria ??
             14,
         );
+        const isTeoriaPractica =
+          snap?.participante?.tipo_evaluacion === "teoria_practica" ||
+          (snap?.participante?.score_teorica != null &&
+            snap?.participante?.score_practica != null);
         const calificacion = Number(
-          snap?.participante?.score ??
+          (isTeoriaPractica && snap?.participante?.score_promedio != null
+            ? snap.participante.score_promedio
+            : snap?.participante?.score) ??
             snap?.certificado?.calificacion ??
             r.calificacion ??
             0,
@@ -3285,7 +3349,7 @@ export async function getBatchCertificateDetailsAction(
         certificate_subtitle,
         carnet_title,
         carnet_subtitle,
-        date: formatDate(snapshotData.certificado_detalles?.date || data.fecha_emision),
+        date: formatDate(data.fecha_emision || snapshotData.certificado_detalles?.date),
         fecha_vencimiento: formatDate(snapshotData.fecha_vencimiento || data.fecha_vencimiento),
         location,
         horas_estimadas,
@@ -3295,6 +3359,7 @@ export async function getBatchCertificateDetailsAction(
         total_certificates: totalCertificates,
         total_carnets: totalCarnets,
         total_any_carnets: totalAnyCarnets,
+        mismatched_carnets: mismatchedCarnets,
         carnets_missing: carnetsMissing,
         missing_carnet_participants,
       }
@@ -3614,11 +3679,14 @@ export async function batchUpdateCertificatesAction(
           if (updateError) throw updateError;
         }
 
-        // 4. Update associated carnet if it exists
+        // 4. Update associated carnet if it exists (prefer active, newest if historical inactive rows exist)
         const { data: carnet } = await supabase
           .from("carnets")
           .select("id, snapshot_contenido")
           .eq("id_certificado", cert.id)
+          .order("is_active", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(1)
           .maybeSingle();
 
         if (carnet) {
@@ -3697,6 +3765,7 @@ export async function batchUpdateCertificatesAction(
     }
 
     let generatedCarnetsCount = 0;
+    let carnetGenError: string | null = null;
     if (updates.generate_missing_carnets) {
       try {
         const effectiveOsi = targetOsiData ? parseInt(targetOsiData.nro_osi, 10) : osiNumber;
@@ -3717,9 +3786,13 @@ export async function batchUpdateCertificatesAction(
         );
         if (carnetGenResult.success) {
           generatedCarnetsCount = carnetGenResult.generatedCount || 0;
+        } else {
+          carnetGenError = carnetGenResult.message || "Error desconocido al generar carnets.";
         }
       } catch (carnetErr) {
         console.error("Error generating missing carnets during batch update:", carnetErr);
+        carnetGenError =
+          carnetErr instanceof Error ? carnetErr.message : "Error inesperado al generar carnets.";
       }
     }
 
@@ -3760,8 +3833,9 @@ export async function batchUpdateCertificatesAction(
     revalidatePath("/dashboard/capacitacion/gestion-certificados");
     revalidatePath("/dashboard/capacitacion/gestion-osi");
 
-    const carnetsSuffix =
-      generatedCarnetsCount > 0
+    const carnetsSuffix = carnetGenError
+      ? ` Advertencia: no se pudieron generar los carnets (${carnetGenError})`
+      : generatedCarnetsCount > 0
         ? ` Además se generaron ${generatedCarnetsCount} nuevos carnets.`
         : "";
 

@@ -107,6 +107,7 @@ export function BatchEditModal({
     total_certificates: number;
     total_carnets: number;
     total_any_carnets?: number;
+    mismatched_carnets?: number;
     carnets_missing: number;
   }
   const [batchStats, setBatchStats] = useState<BatchCarnetStats | null>(null);
@@ -288,6 +289,7 @@ export function BatchEditModal({
           total_certificates: (result.data as any).total_certificates ?? 0,
           total_carnets: (result.data as any).total_carnets ?? 0,
           total_any_carnets: (result.data as any).total_any_carnets ?? (result.data as any).total_carnets ?? 0,
+          mismatched_carnets: (result.data as any).mismatched_carnets ?? 0,
           carnets_missing: (result.data as any).carnets_missing ?? 0,
         };
         const missingList: BatchMissingCarnetParticipant[] =
@@ -461,6 +463,7 @@ export function BatchEditModal({
             total_certificates: (refreshed.data as any).total_certificates ?? 0,
             total_carnets: (refreshed.data as any).total_carnets ?? 0,
             total_any_carnets: (refreshed.data as any).total_any_carnets ?? (refreshed.data as any).total_carnets ?? 0,
+            mismatched_carnets: (refreshed.data as any).mismatched_carnets ?? 0,
             carnets_missing: (refreshed.data as any).carnets_missing ?? 0,
           });
           const missingList: BatchMissingCarnetParticipant[] =
@@ -546,6 +549,7 @@ export function BatchEditModal({
               (refreshed.data as any).total_any_carnets ??
               (refreshed.data as any).total_carnets ??
               0,
+            mismatched_carnets: (refreshed.data as any).mismatched_carnets ?? 0,
             carnets_missing: (refreshed.data as any).carnets_missing ?? 0,
           });
           const missingList: BatchMissingCarnetParticipant[] =
@@ -1121,6 +1125,16 @@ export function BatchEditModal({
                         {batchStats.total_carnets} de {batchStats.total_certificates} generados
                       </span>
                     </div>
+
+                    {(batchStats.mismatched_carnets ?? 0) > 0 && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
+                        <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+                        <span>
+                          Se detectaron{" "}
+                          <strong>{batchStats.mismatched_carnets}</strong> carnet(s) vinculado(s) a un participante distinto al del certificado. Contacte a TED para corregir la vinculación antes de imprimir.
+                        </span>
+                      </div>
+                    )}
 
                     {batchStats.carnets_missing > 0 ? (
                       <div className="space-y-2.5 pt-1 border-t border-purple-100/70">

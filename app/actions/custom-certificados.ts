@@ -390,7 +390,10 @@ export async function saveCustomCertificatesToDatabase(
           : null,
         id_plantilla_certificado: updatedCertificateData.id_plantilla_certificado || null,
         id_plantilla_carnet: updatedCertificateData.id_plantilla_carnet || null,
-        calificacion: participant.score || 0,
+        calificacion:
+          participant.score != null && Number.isFinite(Number(participant.score))
+            ? Math.round(Number(participant.score))
+            : 0,
         is_active: true,
         nro_libro: currentControlNumbers.nro_libro,
         nro_hoja: currentControlNumbers.nro_hoja,

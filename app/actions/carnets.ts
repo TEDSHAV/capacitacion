@@ -787,6 +787,7 @@ export async function generateCarnetsForBatchAction(
         catalogo_servicios (
           id,
           nombre,
+          nota_aprobatoria,
           emite_carnet
         ),
         empresas (
@@ -884,61 +885,62 @@ export async function generateCarnetsForBatchAction(
       };
     }
 
-    // Only consider eligible certificates where participant approved (score >= passingGrade)
-    const missingCerts = certificates.filter((c) => {
-      if (existingCertIdSet.has(c.id)) return false;
-      if (selectedCertIdSet && !selectedCertIdSet.has(c.id)) return false;
-
+    const resolveScoreAndPassing = (c: any) => {
       let snap: any = {};
       if (c.snapshot_contenido) {
         try {
-          snap = JSON.parse(c.snapshot_contenido);
+          snap =
+            typeof c.snapshot_contenido === "string"
+              ? JSON.parse(c.snapshot_contenido)
+              : c.snapshot_contenido;
         } catch {
           // ignore parsing error
         }
       }
 
-      const passingGrade =
+      const servicio = Array.isArray(c.catalogo_servicios)
+        ? c.catalogo_servicios[0]
+        : (c.catalogo_servicios as any);
+
+      const passingGrade = Number(
         snap.certificado_detalles?.passing_grade ??
-        snap.curso?.nota_aprobatoria ??
-        ((c.catalogo_servicios as any)?.[0]?.nota_aprobatoria ||
-          (c.catalogo_servicios as any)?.nota_aprobatoria) ??
-        14;
+          snap.curso?.nota_aprobatoria ??
+          servicio?.nota_aprobatoria ??
+          14,
+      );
 
-      const score =
-        snap.participante?.score ??
-        snap.certificado?.calificacion ??
-        c.calificacion ??
-        0;
+      const isTeoriaPractica =
+        snap.participante?.tipo_evaluacion === "teoria_practica" ||
+        (snap.participante?.score_teorica != null &&
+          snap.participante?.score_practica != null);
 
+      const score = Number(
+        (isTeoriaPractica && snap.participante?.score_promedio != null
+          ? snap.participante.score_promedio
+          : snap.participante?.score) ??
+          snap.certificado?.calificacion ??
+          c.calificacion ??
+          0,
+      );
+
+      return { score, passingGrade };
+    };
+
+    // Only consider eligible certificates where participant approved (score >= passingGrade)
+    const missingCerts = certificates.filter((c) => {
+      if (existingCertIdSet.has(c.id)) return false;
+      if (selectedCertIdSet && !selectedCertIdSet.has(c.id)) return false;
+
+      const { score, passingGrade } = resolveScoreAndPassing(c);
       return score >= passingGrade;
     });
 
-    // Also deactivate any existing carnets in this batch for non-approved participants
+    // Deactivate existing carnets only for failing participants in scope
+    // (when specific certificate IDs were selected, don't unexpectedly modify unselected rows)
     const failingCertIds = certificates
       .filter((c) => {
-        let snap: any = {};
-        if (c.snapshot_contenido) {
-          try {
-            snap = JSON.parse(c.snapshot_contenido);
-          } catch {
-            // ignore parsing error
-          }
-        }
-
-        const passingGrade =
-          snap.certificado_detalles?.passing_grade ??
-          snap.curso?.nota_aprobatoria ??
-          ((c.catalogo_servicios as any)?.[0]?.nota_aprobatoria ||
-            (c.catalogo_servicios as any)?.nota_aprobatoria) ??
-          14;
-
-        const score =
-          snap.participante?.score ??
-          snap.certificado?.calificacion ??
-          c.calificacion ??
-          0;
-
+        if (selectedCertIdSet && !selectedCertIdSet.has(c.id)) return false;
+        const { score, passingGrade } = resolveScoreAndPassing(c);
         return score < passingGrade;
       })
       .map((c) => c.id);
@@ -951,6 +953,17 @@ export async function generateCarnetsForBatchAction(
     }
 
     if (missingCerts.length === 0) {
+      const candidatePool = certificates.filter(
+        (c) => !existingCertIdSet.has(c.id) && (!selectedCertIdSet || selectedCertIdSet.has(c.id)),
+      );
+      if (candidatePool.length > 0) {
+        return {
+          success: false,
+          message:
+            "No hay participantes aprobados pendientes de carnet entre los seleccionados.",
+          generatedCount: 0,
+        };
+      }
       return {
         success: true,
         message: "Todos los certificados de este lote ya poseen su carnet.",
@@ -1179,16 +1192,64 @@ export async function generateCarnetsForBatchAction(
       }
     }
 
-    // Also update snapshots if skip_carnets was previously true
+    // Sync snapshot_contenido for skip_carnets, expiry date, and custom carnet title/subtitle
+    const formattedCustomExpiry = customFechaVencimiento
+      ? formatDateStr(customFechaVencimiento)
+      : "";
+    const trimmedCarnetTitle = customCarnetTitle?.trim();
+    const trimmedCarnetSubtitle = customCarnetSubtitle?.trim();
+
     for (const cert of missingCerts) {
       if (cert.snapshot_contenido) {
         try {
-          const s = JSON.parse(cert.snapshot_contenido);
+          const s =
+            typeof cert.snapshot_contenido === "string"
+              ? JSON.parse(cert.snapshot_contenido)
+              : { ...cert.snapshot_contenido };
+          let snapshotChanged = false;
+
           if (s.certificado_detalles?.skip_carnets === true) {
             s.certificado_detalles.skip_carnets = false;
-            if (customFechaVencimiento && s.certificado) {
-              s.certificado.fecha_vencimiento = formatDateStr(customFechaVencimiento);
+            snapshotChanged = true;
+          }
+          if (formattedCustomExpiry) {
+            if (s.fecha_vencimiento !== formattedCustomExpiry) {
+              s.fecha_vencimiento = formattedCustomExpiry;
+              snapshotChanged = true;
             }
+            if (
+              s.certificado &&
+              typeof s.certificado === "object" &&
+              s.certificado.fecha_vencimiento !== formattedCustomExpiry
+            ) {
+              s.certificado.fecha_vencimiento = formattedCustomExpiry;
+              snapshotChanged = true;
+            }
+          }
+          if (trimmedCarnetTitle) {
+            if (!s.certificado_detalles) s.certificado_detalles = {};
+            if (s.certificado_detalles.carnet_title !== trimmedCarnetTitle) {
+              s.certificado_detalles.carnet_title = trimmedCarnetTitle;
+              snapshotChanged = true;
+            }
+            if (s.carnet_title !== trimmedCarnetTitle) {
+              s.carnet_title = trimmedCarnetTitle;
+              snapshotChanged = true;
+            }
+          }
+          if (trimmedCarnetSubtitle) {
+            if (!s.certificado_detalles) s.certificado_detalles = {};
+            if (s.certificado_detalles.carnet_subtitle !== trimmedCarnetSubtitle) {
+              s.certificado_detalles.carnet_subtitle = trimmedCarnetSubtitle;
+              snapshotChanged = true;
+            }
+            if (s.carnet_subtitle !== trimmedCarnetSubtitle) {
+              s.carnet_subtitle = trimmedCarnetSubtitle;
+              snapshotChanged = true;
+            }
+          }
+
+          if (snapshotChanged) {
             await supabase
               .from("certificados")
               .update({ snapshot_contenido: JSON.stringify(s) })

@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
     const { error } = await admin
       .from("certificados")
       .update({
-        calificacion: newScore,
+        calificacion: Math.round(newScore),
         updated_by: actorUserId,
         updated_at: new Date().toISOString(),
       })
