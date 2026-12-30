@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import {
   getOrphanCertificateBatches,
   getLegacyCertificatesWithOsi,
@@ -35,6 +35,49 @@ import {
 type OrphanFilterMode = "all" | "legacy" | "no_course" | "no_sede";
 type ActiveTab = "orphans" | "legacy_linked";
 
+interface DropdownPosition {
+  top?: number;
+  bottom?: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
+function computeDropdownPosition(
+  anchor: HTMLElement,
+  width: number,
+  preferredMaxHeight = 320,
+): DropdownPosition {
+  const rect = anchor.getBoundingClientRect();
+  const gap = 6;
+  const padding = 12;
+  const spaceBelow = window.innerHeight - rect.bottom - gap - padding;
+  const spaceAbove = rect.top - gap - padding;
+
+  const clampedWidth = Math.min(width, window.innerWidth - padding * 2);
+  const left = Math.max(
+    padding,
+    Math.min(rect.left, window.innerWidth - clampedWidth - padding),
+  );
+
+  // Flip upward only when below is tight and above has more space
+  if (spaceBelow < 220 && spaceAbove > spaceBelow) {
+    return {
+      bottom: window.innerHeight - rect.top + gap,
+      left,
+      width: clampedWidth,
+      maxHeight: Math.max(160, Math.min(preferredMaxHeight, spaceAbove)),
+    };
+  }
+
+  return {
+    top: rect.bottom + gap,
+    left,
+    width: clampedWidth,
+    maxHeight: Math.max(160, Math.min(preferredMaxHeight, spaceBelow)),
+  };
+}
+
 export function OrphanBatchesClient() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("orphans");
   const [batches, setBatches] = useState<OrphanBatchSummary[]>([]);
@@ -62,6 +105,38 @@ export function OrphanBatchesClient() {
   const [coursesLoading, setCoursesLoading] = useState(false);
   const [courseSearch, setCourseSearch] = useState("");
   const [savingCourseNro, setSavingCourseNro] = useState<number | null>(null);
+
+  // Viewport-anchored fixed position for the active dropdown (avoids overflow clipping & nested scroll lag)
+  const [dropdownPos, setDropdownPos] = useState<DropdownPosition | null>(null);
+  const activeDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  // Close floating dropdown on resize or external scroll so it never detaches from its anchor
+  useEffect(() => {
+    if (openSedeNro === null && openCourseNro === null) return;
+
+    const closeAll = () => {
+      setOpenSedeNro(null);
+      setSedesForRow([]);
+      setOpenCourseNro(null);
+      setCourseSearch("");
+      setDropdownPos(null);
+    };
+
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (activeDropdownRef.current && target && activeDropdownRef.current.contains(target)) {
+        return; // Allow smooth scrolling inside the dropdown list itself
+      }
+      closeAll();
+    };
+
+    window.addEventListener("resize", closeAll);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("resize", closeAll);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [openSedeNro, openCourseNro]);
 
   const fetchBatches = useCallback(async () => {
     setLoading(true);
@@ -127,15 +202,19 @@ export function OrphanBatchesClient() {
   );
 
   const handleOpenSedeDropdown = useCallback(
-    async (batch: OrphanBatchSummary) => {
+    async (batch: OrphanBatchSummary, anchor: HTMLElement) => {
       // Toggle: if already open for this row, close it.
       if (openSedeNro === batch.nro_osi) {
         setOpenSedeNro(null);
         setSedesForRow([]);
+        setDropdownPos(null);
         return;
       }
+      setOpenCourseNro(null);
+      setCourseSearch("");
       setOpenSedeNro(batch.nro_osi);
       setSedesForRow([]);
+      setDropdownPos(computeDropdownPosition(anchor, 240, 320));
       if (!batch.id_empresa) {
         return; // No company → no sedes to fetch
       }
@@ -161,6 +240,7 @@ export function OrphanBatchesClient() {
     async (nroOsi: number, sedeId: number | null) => {
       setSavingSedeNro(nroOsi);
       setOpenSedeNro(null);
+      setDropdownPos(null);
       try {
         const result = await assignSedeToOrphanBatch(nroOsi, sedeId);
         if (result.success) {
@@ -194,15 +274,18 @@ export function OrphanBatchesClient() {
   );
 
   const handleOpenCourseDropdown = useCallback(
-    async (batch: OrphanBatchSummary) => {
+    async (batch: OrphanBatchSummary, anchor: HTMLElement) => {
       if (openCourseNro === batch.nro_osi) {
         setOpenCourseNro(null);
         setCourseSearch("");
+        setDropdownPos(null);
         return;
       }
       setOpenSedeNro(null);
+      setSedesForRow([]);
       setOpenCourseNro(batch.nro_osi);
       setCourseSearch("");
+      setDropdownPos(computeDropdownPosition(anchor, 300, 320));
       if (allCourses === null) {
         setCoursesLoading(true);
         try {
@@ -228,6 +311,7 @@ export function OrphanBatchesClient() {
       setSavingCourseNro(nroOsi);
       setOpenCourseNro(null);
       setCourseSearch("");
+      setDropdownPos(null);
       try {
         const result = await assignCourseToOrphanBatch(nroOsi, courseId);
         if (result.success) {
@@ -287,7 +371,7 @@ export function OrphanBatchesClient() {
         legacyCerts += b.participant_count;
       }
       if (b.current_course_id === null) noCourse++;
-      if (b.current_sede_id === null) noSede++;
+      if (b.current_sede_id === null && b.empresa_has_sedes !== false) noSede++;
     }
     return {
       total: batches.length,
@@ -305,7 +389,12 @@ export function OrphanBatchesClient() {
     return batches.filter((b) => {
       if (filterMode === "legacy" && !b.is_legacy) return false;
       if (filterMode === "no_course" && b.current_course_id !== null) return false;
-      if (filterMode === "no_sede" && b.current_sede_id !== null) return false;
+      if (
+        filterMode === "no_sede" &&
+        (b.current_sede_id !== null || b.empresa_has_sedes === false)
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         b.company_name.toLowerCase().includes(q) ||
@@ -623,10 +712,10 @@ export function OrphanBatchesClient() {
                             Sin vincular al catálogo
                           </span>
                         )}
-                        <div className="relative mt-0.5">
+                        <div className="mt-0.5">
                           <button
                             type="button"
-                            onClick={() => handleOpenCourseDropdown(batch)}
+                            onClick={(e) => handleOpenCourseDropdown(batch, e.currentTarget)}
                             disabled={savingCourseNro === batch.nro_osi}
                             className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-800 disabled:opacity-40 transition-colors"
                             title="Vincular o cambiar curso del catálogo"
@@ -638,61 +727,6 @@ export function OrphanBatchesClient() {
                             )}
                             {batch.current_course_id === null ? "Vincular curso" : "Cambiar curso"}
                           </button>
-                          {openCourseNro === batch.nro_osi && (
-                            <div className="absolute z-20 mt-1 left-0 w-72 bg-white border border-gray-200 rounded-md shadow-lg overflow-hidden">
-                              <div className="p-2 border-b border-gray-100">
-                                <input
-                                  type="text"
-                                  value={courseSearch}
-                                  onChange={(e) => setCourseSearch(e.target.value)}
-                                  placeholder="Buscar curso..."
-                                  autoFocus
-                                  className="w-full px-2 py-1 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                />
-                              </div>
-                              <div className="max-h-60 overflow-auto">
-                                {coursesLoading ? (
-                                  <div className="px-3 py-2 text-xs text-gray-500 flex items-center gap-2">
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                    Cargando cursos...
-                                  </div>
-                                ) : (
-                                  <>
-                                    {batch.current_course_id !== null && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleAssignCourse(batch.nro_osi, null)}
-                                        className="block w-full text-left px-3 py-2 text-xs text-red-600 bg-white hover:bg-red-50 border-b border-gray-100"
-                                      >
-                                        Desvincular curso
-                                      </button>
-                                    )}
-                                    {filteredCourseOptions.length === 0 ? (
-                                      <div className="px-3 py-2 text-xs text-gray-500">
-                                        Sin coincidencias
-                                      </div>
-                                    ) : (
-                                      filteredCourseOptions.map((course) => (
-                                        <button
-                                          key={course.id}
-                                          type="button"
-                                          onClick={() => handleAssignCourse(batch.nro_osi, course.id)}
-                                          className={`block w-full text-left px-3 py-2 text-xs hover:bg-gray-50 ${
-                                            course.id === batch.current_course_id
-                                              ? "font-semibold text-green-700 bg-green-50"
-                                              : "text-gray-700 bg-white"
-                                          }`}
-                                        >
-                                          {course.nombre}
-                                          {course.id === batch.current_course_id && " ✓"}
-                                        </button>
-                                      ))
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </div>
                     </td>
@@ -706,16 +740,25 @@ export function OrphanBatchesClient() {
                           <MapPin className="w-3 h-3" />
                           {batch.current_sede_name}
                         </span>
+                      ) : batch.empresa_has_sedes === false ? (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-gray-100 text-gray-500"
+                          title="Esta empresa no tiene sedes registradas"
+                        >
+                          No aplica
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-700">
                           <MapPin className="w-3 h-3" />
                           Sin sede
                         </span>
                       )}
-                      {/* Sede selector dropdown */}
-                      <div className="relative mt-1.5">
+                      {/* Sede selector dropdown — only when company has sedes or one is already assigned */}
+                      {(batch.empresa_has_sedes !== false || batch.current_sede_id !== null) && (
+                      <div className="mt-1.5">
                         <button
-                          onClick={() => handleOpenSedeDropdown(batch)}
+                          type="button"
+                          onClick={(e) => handleOpenSedeDropdown(batch, e.currentTarget)}
                           disabled={savingSedeNro === batch.nro_osi || !batch.id_empresa}
                           className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                           title={batch.id_empresa ? "Cambiar sede" : "Sin empresa asociada"}
@@ -727,46 +770,8 @@ export function OrphanBatchesClient() {
                           )}
                           Cambiar
                         </button>
-                        {openSedeNro === batch.nro_osi && (
-                          <div className="absolute z-20 mt-1 left-0 min-w-[200px] bg-white border border-gray-200 rounded-md shadow-lg max-h-60 overflow-auto">
-                            {sedesLoading ? (
-                              <div className="px-3 py-2 text-xs text-gray-500 flex items-center gap-2">
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                                Cargando sedes...
-                              </div>
-                            ) : sedesForRow.length === 0 ? (
-                              <div className="px-3 py-2 text-xs text-gray-500">
-                                No hay sedes activas para esta empresa
-                              </div>
-                            ) : (
-                              <>
-                                {batch.current_sede_id !== null && (
-                                  <button
-                                    onClick={() => handleAssignSede(batch.nro_osi, null)}
-                                    className="block w-full text-left px-3 py-2 text-xs text-red-600 bg-white hover:bg-red-50 border-b border-gray-100"
-                                  >
-                                    Quitar sede
-                                  </button>
-                                )}
-                                {sedesForRow.map((sede) => (
-                                  <button
-                                    key={sede.id}
-                                    onClick={() => handleAssignSede(batch.nro_osi, sede.id)}
-                                    className={`block w-full text-left px-3 py-2 text-xs hover:bg-gray-50 ${
-                                      sede.id === batch.current_sede_id
-                                        ? "font-semibold text-green-700 bg-green-50"
-                                        : "text-gray-700 bg-white"
-                                    }`}
-                                  >
-                                    {sede.nombre_sede}
-                                    {sede.id === batch.current_sede_id && " ✓"}
-                                  </button>
-                                ))}
-                              </>
-                            )}
-                          </div>
-                        )}
                       </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-700">
                       {batch.participant_count}
@@ -935,15 +940,146 @@ export function OrphanBatchesClient() {
       {/* Click-away overlay to close open dropdowns */}
       {(openSedeNro !== null || openCourseNro !== null) && (
         <div
-          className="fixed inset-0 z-10"
+          className="fixed inset-0 z-40"
           onClick={() => {
             setOpenSedeNro(null);
             setSedesForRow([]);
             setOpenCourseNro(null);
             setCourseSearch("");
+            setDropdownPos(null);
           }}
         />
       )}
+
+      {/* Viewport-anchored Sede dropdown (outside table overflow container) */}
+      {openSedeNro !== null && dropdownPos && (() => {
+        const activeBatch = batches.find((b) => b.nro_osi === openSedeNro);
+        if (!activeBatch) return null;
+        return (
+          <div
+            ref={activeDropdownRef}
+            style={{
+              top: dropdownPos.top,
+              bottom: dropdownPos.bottom,
+              left: dropdownPos.left,
+              width: dropdownPos.width,
+              maxHeight: dropdownPos.maxHeight,
+            }}
+            className="fixed z-50 bg-white border border-gray-200 rounded-lg shadow-xl overflow-y-auto overscroll-contain py-1"
+          >
+            {sedesLoading ? (
+              <div className="px-3 py-2.5 text-xs text-gray-500 flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Cargando sedes...
+              </div>
+            ) : sedesForRow.length === 0 ? (
+              <div className="px-3 py-2.5 text-xs text-gray-500">
+                No hay sedes activas para esta empresa
+              </div>
+            ) : (
+              <>
+                {activeBatch.current_sede_id !== null && (
+                  <button
+                    type="button"
+                    onClick={() => handleAssignSede(activeBatch.nro_osi, null)}
+                    className="block w-full text-left px-3 py-2 text-xs text-red-600 bg-white hover:bg-red-50 border-b border-gray-100"
+                  >
+                    Quitar sede
+                  </button>
+                )}
+                {sedesForRow.map((sede) => (
+                  <button
+                    key={sede.id}
+                    type="button"
+                    onClick={() => handleAssignSede(activeBatch.nro_osi, sede.id)}
+                    className={`block w-full text-left px-3 py-2 text-xs hover:bg-gray-50 transition-colors ${
+                      sede.id === activeBatch.current_sede_id
+                        ? "font-semibold text-green-700 bg-green-50"
+                        : "text-gray-700 bg-white"
+                    }`}
+                  >
+                    {sede.nombre_sede}
+                    {sede.id === activeBatch.current_sede_id && " ✓"}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Viewport-anchored Course dropdown (outside table overflow container) */}
+      {openCourseNro !== null && dropdownPos && (() => {
+        const activeBatch = batches.find((b) => b.nro_osi === openCourseNro);
+        if (!activeBatch) return null;
+        return (
+          <div
+            ref={activeDropdownRef}
+            style={{
+              top: dropdownPos.top,
+              bottom: dropdownPos.bottom,
+              left: dropdownPos.left,
+              width: dropdownPos.width,
+            }}
+            className="fixed z-50 bg-white border border-gray-200 rounded-lg shadow-xl overflow-hidden flex flex-col"
+          >
+            <div className="p-2 border-b border-gray-100 bg-white">
+              <input
+                type="text"
+                value={courseSearch}
+                onChange={(e) => setCourseSearch(e.target.value)}
+                placeholder="Buscar curso..."
+                autoFocus
+                className="w-full px-2.5 py-1.5 text-xs border border-gray-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+            <div
+              style={{ maxHeight: Math.max(120, dropdownPos.maxHeight - 48) }}
+              className="overflow-y-auto overscroll-contain py-1"
+            >
+              {coursesLoading ? (
+                <div className="px-3 py-2.5 text-xs text-gray-500 flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Cargando cursos...
+                </div>
+              ) : (
+                <>
+                  {activeBatch.current_course_id !== null && (
+                    <button
+                      type="button"
+                      onClick={() => handleAssignCourse(activeBatch.nro_osi, null)}
+                      className="block w-full text-left px-3 py-2 text-xs text-red-600 bg-white hover:bg-red-50 border-b border-gray-100"
+                    >
+                      Desvincular curso
+                    </button>
+                  )}
+                  {filteredCourseOptions.length === 0 ? (
+                    <div className="px-3 py-2.5 text-xs text-gray-500">
+                      Sin coincidencias
+                    </div>
+                  ) : (
+                    filteredCourseOptions.map((course) => (
+                      <button
+                        key={course.id}
+                        type="button"
+                        onClick={() => handleAssignCourse(activeBatch.nro_osi, course.id)}
+                        className={`block w-full text-left px-3 py-2 text-xs hover:bg-gray-50 transition-colors ${
+                          course.id === activeBatch.current_course_id
+                            ? "font-semibold text-green-700 bg-green-50"
+                            : "text-gray-700 bg-white"
+                        }`}
+                      >
+                        {course.nombre}
+                        {course.id === activeBatch.current_course_id && " ✓"}
+                      </button>
+                    ))
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

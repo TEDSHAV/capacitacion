@@ -2046,6 +2046,8 @@ export interface OrphanBatchSummary {
   id_empresa: number | null;
   current_sede_id: number | null;
   current_sede_name: string | null;
+  /** Whether the batch's company has at least one active sede in `empresa_sedes`. */
+  empresa_has_sedes?: boolean;
   visible: boolean;
   is_legacy: boolean;
 }

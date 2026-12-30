@@ -1888,6 +1888,37 @@ export async function getOrphanCertificateBatches(): Promise<{
       }
     }
 
+    // 5b. Check which orphan companies actually have active sedes defined
+    const empresaIds = Array.from(
+      new Set(
+        batchData
+          .map((row) => row.id_empresa as number | null)
+          .filter((id): id is number => id != null),
+      ),
+    );
+    const empresasWithSedes = new Set<number>();
+    for (let i = 0; i < empresaIds.length; i += BATCH_SIZE) {
+      const chunk = empresaIds.slice(i, i + BATCH_SIZE);
+      let sedeOffset = 0;
+      while (true) {
+        const { data: sedeRows, error: sedeError } = await supabase
+          .from("empresa_sedes")
+          .select("id_empresa")
+          .eq("esta_activo", true)
+          .in("id_empresa", chunk)
+          .range(sedeOffset, sedeOffset + PAGE_SIZE - 1);
+        if (sedeError) {
+          console.error("Error fetching empresa_sedes availability:", sedeError);
+          break;
+        }
+        for (const s of sedeRows || []) {
+          if (s.id_empresa != null) empresasWithSedes.add(s.id_empresa as number);
+        }
+        if (!sedeRows || sedeRows.length < PAGE_SIZE) break;
+        sedeOffset += PAGE_SIZE;
+      }
+    }
+
     // 6. Group by nro_osi
     const orphanMap = new Map<number, OrphanBatchSummary>();
     for (const row of batchData) {
@@ -1934,6 +1965,10 @@ export async function getOrphanCertificateBatches(): Promise<{
           id_empresa: (row.id_empresa as number) ?? null,
           current_sede_id: sedeInfo?.id ?? null,
           current_sede_name: sedeInfo?.nombre_sede ?? null,
+          empresa_has_sedes:
+            row.id_empresa != null
+              ? empresasWithSedes.has(row.id_empresa as number)
+              : false,
           visible: visMap.get(nroOsi) ?? false,
           is_legacy: rowIsLegacy,
         });
