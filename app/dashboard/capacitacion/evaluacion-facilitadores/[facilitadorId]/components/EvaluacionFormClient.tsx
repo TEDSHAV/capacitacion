@@ -673,9 +673,6 @@ export default function EvaluacionFormClient({
                               <th className="text-center py-2 px-2 text-xs font-semibold text-gray-500 w-16">
                                 Ptos.
                               </th>
-                              <th className="text-center py-2 px-2 text-xs font-semibold text-gray-500 w-16">
-                                %B
-                              </th>
                             </tr>
                           </thead>
                           <tbody>
@@ -705,9 +702,6 @@ export default function EvaluacionFormClient({
                                   </td>
                                   <td className="text-center py-2 px-2 text-gray-600">
                                     {opt.puntos}
-                                  </td>
-                                  <td className="text-center py-2 px-2 text-gray-600">
-                                    {opt.pct ?? "—"}
                                   </td>
                                 </tr>
                               );
