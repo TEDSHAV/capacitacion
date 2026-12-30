@@ -1,9 +1,28 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, ChevronRight, Wifi, WifiOff } from "lucide-react";
-import { getNavigationForContext, getContextInfo, type NavigationContext, type NavItem } from "@/lib/navigation/navigation-config";
+import { useRouter } from "next/navigation";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Wifi,
+  WifiOff,
+  LayoutGrid,
+  SlidersHorizontal,
+} from "lucide-react";
+import {
+  getNavigationForContext,
+  getContextInfo,
+  type NavigationContext,
+  type NavItem,
+} from "@/lib/navigation/navigation-config";
+import { useCapacitacionRole } from "@/lib/navigation/capacitacion-role-context";
+import {
+  ROLE_SELECTOR_ENABLED,
+  CAPACITACION_ROLES,
+} from "@/lib/navigation/capacitacion-roles";
 import { useBadgeCounts } from "@/lib/navigation/use-badge-counts";
 import { useOnlineStatus } from "@/lib/offline/use-online-status";
 
@@ -24,7 +43,24 @@ export function PWANavDrawer({
   currentPath,
   isNegociosReadOnly = false,
 }: PWANavDrawerProps) {
-  const navItems = getNavigationForContext(context, isNegociosReadOnly);
+  const router = useRouter();
+  const { role, selectRole, openSelector } = useCapacitacionRole();
+  const isRoleFiltered =
+    ROLE_SELECTOR_ENABLED &&
+    context === "dashboard" &&
+    !isNegociosReadOnly &&
+    role !== null &&
+    role !== "todos";
+
+  const navItems = useMemo(
+    () =>
+      getNavigationForContext(
+        context,
+        isNegociosReadOnly,
+        ROLE_SELECTOR_ENABLED && context === "dashboard" ? role : undefined,
+      ),
+    [context, isNegociosReadOnly, role],
+  );
   const contextInfo = getContextInfo(context);
   const badgeCounts = useBadgeCounts(context);
   const isOnline = useOnlineStatus();
@@ -55,6 +91,9 @@ export function PWANavDrawer({
 
   const isActive = (href: string) => {
     if (href === "#") return false;
+    if (href === "/dashboard/capacitacion") {
+      return currentPath === href;
+    }
     return currentPath.startsWith(href);
   };
 
@@ -156,6 +195,9 @@ export function PWANavDrawer({
     );
   };
 
+  const activeRoleMeta = role ? CAPACITACION_ROLES[role] : null;
+  const ActiveRoleIcon = activeRoleMeta?.icon;
+
   return (
     <>
       {/* Mobile Overlay */}
@@ -177,7 +219,7 @@ export function PWANavDrawer({
       >
         <div className={`space-y-2 flex-1 ${isOpen ? "p-4" : "p-2"}`}>
           {/* Online Status Indicator */}
-          <div className={`flex items-center gap-2 px-2 py-2 rounded-lg bg-gray-50 text-xs font-medium text-gray-600 mb-4 ${
+          <div className={`flex items-center gap-2 px-2 py-2 rounded-lg bg-gray-50 text-xs font-medium text-gray-600 mb-3 ${
             isOpen ? "md:justify-start" : "md:justify-center md:px-0"
           }`}>
             {isOnline ? (
@@ -193,8 +235,63 @@ export function PWANavDrawer({
             )}
           </div>
 
+          {/* Active Role Space Banner (Dashboard only, dev-only for now) */}
+          {ROLE_SELECTOR_ENABLED &&
+            context === "dashboard" &&
+            !isNegociosReadOnly &&
+            activeRoleMeta &&
+            ActiveRoleIcon && (
+            <button
+              type="button"
+              onClick={() => {
+                openSelector();
+                if (currentPath !== "/dashboard/capacitacion") {
+                  router.push("/dashboard/capacitacion?selector=1");
+                }
+                onClose();
+              }}
+              title={`Espacio: ${activeRoleMeta.shortLabel} (clic para cambiar)`}
+              className={`w-full mb-3 rounded-xl border transition-all cursor-pointer flex items-center gap-2.5 ${activeRoleMeta.theme.pillBg} ${activeRoleMeta.theme.pillBorder} hover:brightness-95 ${
+                isOpen ? "px-3 py-2 text-left" : "p-2 justify-center"
+              }`}
+            >
+              <div
+                className={`w-7 h-7 rounded-lg bg-gradient-to-br ${activeRoleMeta.theme.gradient} flex items-center justify-center flex-shrink-0 shadow-2xs`}
+              >
+                <ActiveRoleIcon className="w-3.5 h-3.5 text-white" />
+              </div>
+              {isOpen && (
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 leading-none">
+                    Espacio activo
+                  </p>
+                  <p className={`text-xs font-bold truncate mt-0.5 ${activeRoleMeta.theme.pillText}`}>
+                    {activeRoleMeta.shortLabel}
+                  </p>
+                </div>
+              )}
+              {isOpen && (
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+              )}
+            </button>
+          )}
+
           {/* Navigation Items */}
           {navItems.map((item) => renderNavItem(item))}
+
+          {/* Quick "Show All Modules" escape hatch when sidebar is filtered */}
+          {isRoleFiltered && isOpen && (
+            <div className="pt-3 mt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => selectRole("todos")}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                <span className="truncate">Ver todos los módulos</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Collapse/Expand Toggle — bottom of sidebar (desktop only) */}

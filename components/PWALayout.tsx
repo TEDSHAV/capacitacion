@@ -161,6 +161,7 @@ export function PWALayout({
         title={pageTitle}
         context={context}
         userName={userName}
+        isNegociosReadOnly={isNegociosReadOnly}
         onLogout={handleLogout}
         onSearchOpen={() => setIsMenuOpen(false)}
       />

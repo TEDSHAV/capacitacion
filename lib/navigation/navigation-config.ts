@@ -22,8 +22,13 @@ import {
   MapPin,
   Printer,
   Calculator,
+  IdCard,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import {
+  CAPACITACION_ROLES,
+  type CapacitacionRoleId,
+} from "./capacitacion-roles";
 
 /**
  * Navigation configuration with STRICT ISOLATION between contexts.
@@ -342,6 +347,20 @@ const DASHBOARD_NAV: NavItem[] = [
     offlineAvailable: true,
     children: [
       {
+        id: "plantillas-certificados",
+        label: "Certificados",
+        href: "/dashboard/capacitacion/plantillas-certificados",
+        icon: FileCheck,
+        offlineAvailable: true,
+      },
+      {
+        id: "plantillas-carnets",
+        label: "Carnets",
+        href: "/dashboard/capacitacion/plantillas-carnets",
+        icon: IdCard,
+        offlineAvailable: true,
+      },
+      {
         id: "email-templates",
         label: "Plantillas de Email",
         href: "/dashboard/capacitacion/plantillas-email",
@@ -386,12 +405,83 @@ export const NAVIGATION_CONFIG: NavigationConfig = {
 };
 
 /**
+ * Filter Dashboard navigation tree to match the active Capacitación role workspace.
+ * Returns the full dashboard nav when role is "todos" or null.
+ * Never affects portal contexts or isNegociosReadOnly.
+ */
+export function getDashboardNavForRole(
+  role: CapacitacionRoleId | null | undefined,
+  isNegociosReadOnly = false,
+): NavItem[] {
+  if (isNegociosReadOnly) return DASHBOARD_NEGOCIOS_NAV;
+  if (!role || role === "todos") return NAVIGATION_CONFIG.dashboard;
+
+  const allowed = new Set(CAPACITACION_ROLES[role].allowedNavIds);
+
+  // Role-specific ordering of top-level groups so the most important section is first
+  const groupPriority: Record<Exclude<CapacitacionRoleId, "todos">, string[]> = {
+    coordinador: [
+      "home",
+      "planning",
+      "reports",
+      "facilitators",
+      "requisiciones",
+      "nuevos-servicios",
+      "consulta-osi",
+      "certificates",
+      "courses",
+      "templates",
+    ],
+    certificados: [
+      "home",
+      "certificates",
+      "planning",
+      "consulta-osi",
+      "courses",
+      "templates",
+      "facilitators",
+    ],
+    contenido: [
+      "home",
+      "nuevos-servicios",
+      "courses",
+      "templates",
+      "planning",
+      "consulta-osi",
+      "facilitators",
+    ],
+  };
+
+  const filtered: NavItem[] = [];
+  for (const item of NAVIGATION_CONFIG.dashboard) {
+    if (item.children && item.children.length > 0) {
+      const visibleChildren = item.children.filter((child) => allowed.has(child.id));
+      if (visibleChildren.length > 0) {
+        filtered.push({ ...item, children: visibleChildren });
+      }
+    } else if (allowed.has(item.id)) {
+      filtered.push(item);
+    }
+  }
+
+  const order = groupPriority[role];
+  filtered.sort((a, b) => {
+    const idxA = order.indexOf(a.id);
+    const idxB = order.indexOf(b.id);
+    return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+  });
+
+  return filtered;
+}
+
+/**
  * Get navigation for a specific context
  * Ensures strict isolation — no cross-context access
  */
 export function getNavigationForContext(
   context: NavigationContext,
   isNegociosReadOnly = false,
+  role?: CapacitacionRoleId | null,
 ): NavItem[] {
   switch (context) {
     case "portal-facilitador":
@@ -399,7 +489,7 @@ export function getNavigationForContext(
     case "portal-cliente":
       return NAVIGATION_CONFIG.portal.cliente;
     case "dashboard":
-      return isNegociosReadOnly ? DASHBOARD_NEGOCIOS_NAV : NAVIGATION_CONFIG.dashboard;
+      return getDashboardNavForRole(role, isNegociosReadOnly);
     default:
       return [];
   }

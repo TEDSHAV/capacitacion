@@ -3,6 +3,7 @@ import VersionBadge from "@/components/VersionBadge";
 import { createClient } from "@/utils/supabase/server";
 import { handleLogout } from "@/app/actions/auth";
 import { checkUserNegociosAccess } from "@/lib/negocios-auth";
+import { CapacitacionRoleProvider } from "@/lib/navigation/capacitacion-role-context";
 
 export default async function DashboardLayout({
   children,
@@ -19,18 +20,20 @@ export default async function DashboardLayout({
   const userName = session?.user?.user_metadata?.name || session?.user?.email || undefined;
 
   return (
-    <PWALayout
-      userName={userName}
-      isNegociosReadOnly={access.isNegociosReadOnly}
-      onLogout={async () => {
-        "use server";
-        await handleLogout();
-      }}
-    >
-      {children}
-      {/* The dashboard is embedded in the PRISMA shell and renders no chrome of
-          its own, so the build version is surfaced here instead of in a footer. */}
-      <VersionBadge />
-    </PWALayout>
+    <CapacitacionRoleProvider>
+      <PWALayout
+        userName={userName}
+        isNegociosReadOnly={access.isNegociosReadOnly}
+        onLogout={async () => {
+          "use server";
+          await handleLogout();
+        }}
+      >
+        {children}
+        {/* The dashboard is embedded in the PRISMA shell and renders no chrome of
+            its own, so the build version is surfaced here instead of in a footer. */}
+        <VersionBadge />
+      </PWALayout>
+    </CapacitacionRoleProvider>
   );
 }
