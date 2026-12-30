@@ -850,17 +850,6 @@ export default function EvaluacionFormClient({
                     </span>{" "}
                     de 40%
                   </p>
-                  {puntajeTotal > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDocsInicialesPct(Number(Math.min(1, puntajeTotal / 30).toFixed(4)))
-                      }
-                      className="mt-1.5 text-xs text-violet-600 hover:text-violet-800 underline block bg-transparent border-0 p-0 cursor-pointer"
-                    >
-                      Usar de Verif. Inicial ({(Math.min(1, puntajeTotal / 30) * 100).toFixed(1)}%)
-                    </button>
-                  )}
                 </div>
 
                 <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg">
