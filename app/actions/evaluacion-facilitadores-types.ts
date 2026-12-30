@@ -48,9 +48,9 @@ export interface FaseSeguimiento {
 
 /** Reevaluación (unifies Seguimiento & Reevaluación per RG-CAP-004). */
 export interface FaseReevaluacion {
-  /** Documentación inicial decimal weight (0-1, represents 40%). Derived from Phase 1: (puntos/30)*0.4. */
+  /** Documentación inicial unweighted decimal (0-1, weighted 40% in total). Derived from Phase 1 as puntos/30. */
   docs_iniciales_pct?: number;
-  /** Encuestas de satisfacción decimal weight (0-1, represents 40%). */
+  /** Encuestas de satisfacción unweighted decimal (0-1, weighted 40% in total). */
   encuestas_pct?: number;
   /** Gestión de actividades y compromiso (20%). */
   gestion_actividades?: {

@@ -826,22 +826,39 @@ export default function EvaluacionFormClient({
                   <label className="text-xs font-semibold text-gray-700 uppercase block mb-1">
                     1. Documentación Inicial (40%)
                   </label>
-                  <NumberInputField
-                    label=""
-                    value={docsInicialesPct}
-                    onChange={setDocsInicialesPct}
-                    step={0.01}
-                    min={0}
-                    max={1}
-                    hint="Valor decimal (0 a 1)"
-                  />
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="any"
+                      min={0}
+                      max={100}
+                      value={Math.round((docsInicialesPct || 0) * 10000) / 100}
+                      onChange={(e) => {
+                        const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                        setDocsInicialesPct(Number((pct / 100).toFixed(4)));
+                      }}
+                      className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-md bg-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">
+                      %
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1.5">
+                    Aporta{" "}
+                    <span className="font-semibold text-gray-700">
+                      {((docsInicialesPct || 0) * 40).toFixed(1)}%
+                    </span>{" "}
+                    de 40%
+                  </p>
                   {puntajeTotal > 0 && (
                     <button
                       type="button"
-                      onClick={() => setDocsInicialesPct(Number(((puntajeTotal / 30) * 0.40).toFixed(4)))}
-                      className="mt-2 text-xs text-violet-600 hover:text-violet-800 underline block"
+                      onClick={() =>
+                        setDocsInicialesPct(Number(Math.min(1, puntajeTotal / 30).toFixed(4)))
+                      }
+                      className="mt-1.5 text-xs text-violet-600 hover:text-violet-800 underline block bg-transparent border-0 p-0 cursor-pointer"
                     >
-                      Usar de Verif. Inicial ({((puntajeTotal / 30) * 0.40 * 100).toFixed(1)}%)
+                      Usar de Verif. Inicial ({(Math.min(1, puntajeTotal / 30) * 100).toFixed(1)}%)
                     </button>
                   )}
                 </div>
@@ -850,15 +867,30 @@ export default function EvaluacionFormClient({
                   <label className="text-xs font-semibold text-gray-700 uppercase block mb-1">
                     2. Encuestas de Satisfacción (40%)
                   </label>
-                  <NumberInputField
-                    label=""
-                    value={encuestasPct}
-                    onChange={setEncuestasPct}
-                    step={0.01}
-                    min={0}
-                    max={1}
-                    hint="Valor decimal (0 a 1)"
-                  />
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="any"
+                      min={0}
+                      max={100}
+                      value={Math.round((encuestasPct || 0) * 10000) / 100}
+                      onChange={(e) => {
+                        const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                        setEncuestasPct(Number((pct / 100).toFixed(4)));
+                      }}
+                      className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-md bg-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">
+                      %
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1.5">
+                    Aporta{" "}
+                    <span className="font-semibold text-gray-700">
+                      {((encuestasPct || 0) * 40).toFixed(1)}%
+                    </span>{" "}
+                    de 40%
+                  </p>
                 </div>
 
                 <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg">
@@ -866,10 +898,14 @@ export default function EvaluacionFormClient({
                     3. Gestión y Compromiso (20%)
                   </label>
                   <div className="px-3 py-2 border border-gray-200 rounded-md bg-white text-sm font-semibold text-violet-700">
-                    {(gestionPct * 0.20 * 100).toFixed(1)}% (auto)
+                    {(gestionPct * 100).toFixed(1)}% (auto)
                   </div>
-                  <p className="text-[11px] text-gray-500 mt-2">
-                    Calculado de los 6 aspectos ({gestionItems.reduce((s, v) => s + v, 0)}/30 pts).
+                  <p className="text-[11px] text-gray-500 mt-1.5">
+                    Aporta{" "}
+                    <span className="font-semibold text-gray-700">
+                      {(gestionPct * 20).toFixed(1)}%
+                    </span>{" "}
+                    de 20% ({gestionItems.reduce((s, v) => s + v, 0)}/30 pts).
                   </p>
                 </div>
               </div>
@@ -922,7 +958,7 @@ export default function EvaluacionFormClient({
                       Matriz de Reevaluación por Actividad / OSI (Opcional)
                     </h3>
                     <p className="text-xs text-gray-500">
-                      Permite registrar y comparar el desempeño en múltiples servicios (OSIs).
+                      Permite registrar y comparar el desempeño en múltiples servicios (OSIs). Ingrese porcentajes de 0 a 100%.
                     </p>
                   </div>
                   <button
@@ -936,7 +972,7 @@ export default function EvaluacionFormClient({
                                 ...o,
                                 docs: docsInicialesPct,
                                 encuestas: encuestasPct,
-                                gestion: Number((gestionPct * 0.2).toFixed(4)),
+                                gestion: Number(gestionPct.toFixed(4)),
                                 total: Number((docsInicialesPct * 0.4 + encuestasPct * 0.4 + gestionPct * 0.2).toFixed(4)),
                               }
                             : o,
@@ -982,15 +1018,23 @@ export default function EvaluacionFormClient({
                         <td className="px-3 py-2 text-xs text-gray-600">Documentación Inicial (40%)</td>
                         {reevaluacionOsis.map((o, i) => (
                           <td key={i} className="px-3 py-2">
-                            <input
-                              type="number"
-                              step={0.01}
-                              min={0}
-                              max={1}
-                              value={o.docs}
-                              onChange={(e) => updateReevaluacionOsi(i, "docs", parseFloat(e.target.value) || 0)}
-                              className="w-full px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
-                            />
+                            <div className="relative">
+                              <input
+                                type="number"
+                                step="any"
+                                min={0}
+                                max={100}
+                                value={Math.round((o.docs || 0) * 10000) / 100}
+                                onChange={(e) => {
+                                  const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                                  updateReevaluacionOsi(i, "docs", Number((pct / 100).toFixed(4)));
+                                }}
+                                className="w-full px-2 py-1 pr-6 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
+                              />
+                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">
+                                %
+                              </span>
+                            </div>
                           </td>
                         ))}
                         <td className="px-3 py-2 text-xs text-gray-400">-</td>
@@ -999,15 +1043,23 @@ export default function EvaluacionFormClient({
                         <td className="px-3 py-2 text-xs text-gray-600">Encuestas de Satisfacción (40%)</td>
                         {reevaluacionOsis.map((o, i) => (
                           <td key={i} className="px-3 py-2">
-                            <input
-                              type="number"
-                              step={0.01}
-                              min={0}
-                              max={1}
-                              value={o.encuestas}
-                              onChange={(e) => updateReevaluacionOsi(i, "encuestas", parseFloat(e.target.value) || 0)}
-                              className="w-full px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
-                            />
+                            <div className="relative">
+                              <input
+                                type="number"
+                                step="any"
+                                min={0}
+                                max={100}
+                                value={Math.round((o.encuestas || 0) * 10000) / 100}
+                                onChange={(e) => {
+                                  const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                                  updateReevaluacionOsi(i, "encuestas", Number((pct / 100).toFixed(4)));
+                                }}
+                                className="w-full px-2 py-1 pr-6 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
+                              />
+                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">
+                                %
+                              </span>
+                            </div>
                           </td>
                         ))}
                         <td className="px-3 py-2 text-xs text-gray-400">-</td>
@@ -1016,15 +1068,23 @@ export default function EvaluacionFormClient({
                         <td className="px-3 py-2 text-xs text-gray-600">Gestión de Actividades (20%)</td>
                         {reevaluacionOsis.map((o, i) => (
                           <td key={i} className="px-3 py-2">
-                            <input
-                              type="number"
-                              step={0.01}
-                              min={0}
-                              max={1}
-                              value={o.gestion}
-                              onChange={(e) => updateReevaluacionOsi(i, "gestion", parseFloat(e.target.value) || 0)}
-                              className="w-full px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
-                            />
+                            <div className="relative">
+                              <input
+                                type="number"
+                                step="any"
+                                min={0}
+                                max={100}
+                                value={Math.round((o.gestion || 0) * 10000) / 100}
+                                onChange={(e) => {
+                                  const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                                  updateReevaluacionOsi(i, "gestion", Number((pct / 100).toFixed(4)));
+                                }}
+                                className="w-full px-2 py-1 pr-6 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-violet-500"
+                              />
+                              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400">
+                                %
+                              </span>
+                            </div>
                           </td>
                         ))}
                         <td className="px-3 py-2 text-xs text-gray-400">-</td>
@@ -1048,10 +1108,19 @@ export default function EvaluacionFormClient({
                   <button
                     type="button"
                     onClick={() =>
-                      setReevaluacionOsis((p) => [
-                        ...p,
-                        { nro_osi: "", docs: docsInicialesPct, encuestas: encuestasPct, gestion: Number((gestionPct * 0.2).toFixed(4)), total: 0 },
-                      ])
+                      setReevaluacionOsis((p) => {
+                        const gest = Number(gestionPct.toFixed(4));
+                        return [
+                          ...p,
+                          {
+                            nro_osi: "",
+                            docs: docsInicialesPct,
+                            encuestas: encuestasPct,
+                            gestion: gest,
+                            total: Number((docsInicialesPct * 0.4 + encuestasPct * 0.4 + gest * 0.2).toFixed(4)),
+                          },
+                        ];
+                      })
                     }
                     disabled={reevaluacionOsis.length >= 4}
                     className="text-xs px-3 py-1.5 border border-gray-300 rounded-md text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1263,42 +1332,6 @@ function InputField({
         onChange={(e) => onChange(e.target.value)}
         className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
       />
-    </div>
-  );
-}
-
-function NumberInputField({
-  label,
-  value,
-  onChange,
-  step = 1,
-  min,
-  max,
-  hint,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  step?: number;
-  min?: number;
-  max?: number;
-  hint?: string;
-}) {
-  return (
-    <div>
-      <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">
-        {label}
-      </label>
-      <input
-        type="number"
-        step={step}
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
-        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-      />
-      {hint && <p className="text-xs text-gray-400 mt-0.5">{hint}</p>}
     </div>
   );
 }

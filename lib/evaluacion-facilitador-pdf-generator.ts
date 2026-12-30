@@ -698,7 +698,7 @@ export async function generateEvaluacionFacilitadorPdf(
     y += 2;
 
     // Component percentages
-    const docsPct = fr.docs_iniciales_pct ?? (totalPuntos / maxPuntos) * 0.4;
+    const docsPct = fr.docs_iniciales_pct ?? totalPuntos / maxPuntos;
     const encPct = fr.encuestas_pct ?? 0;
     const gestionItems = fr.gestion_actividades?.items || [0, 0, 0, 0, 0, 0];
     const gestPct = computeGestionPct(gestionItems);
