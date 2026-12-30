@@ -33,6 +33,8 @@ import type {
   EmpresaLogo,
   HiddenBatchSummary,
   OrphanBatchSummary,
+  LegacyLinkedBatchSummary,
+  LegacyCertificatesOverview,
   EmpresaSedeOption,
   CatalogoCourseOption,
   ClienteServicioTecnicoRow,
@@ -1809,19 +1811,24 @@ export async function getOrphanCertificateBatches(): Promise<{
     }
     if (certOsiSet.size === 0) return { data: [] };
 
-    // 2. Fetch all nro_osi_secuencial values from ejecucion_osi
-    const { data: ejecOsis, error: ejecError } = await supabase
-      .from("ejecucion_osi")
-      .select("nro_osi_secuencial");
-    if (ejecError) {
-      console.error("Error fetching ejecucion_osi nro_osi_secuencial:", ejecError);
-      return { error: ejecError.message };
-    }
-
+    // 2. Fetch all nro_osi_secuencial values from ejecucion_osi (paginated)
     const ejecOsiSet = new Set<number>();
-    for (const row of ejecOsis || []) {
-      const nro = parseInt(row.nro_osi_secuencial as string, 10);
-      if (!isNaN(nro)) ejecOsiSet.add(nro);
+    let ejecOffset = 0;
+    while (true) {
+      const { data: ejecOsis, error: ejecError } = await supabase
+        .from("ejecucion_osi")
+        .select("nro_osi_secuencial")
+        .range(ejecOffset, ejecOffset + PAGE_SIZE - 1);
+      if (ejecError) {
+        console.error("Error fetching ejecucion_osi nro_osi_secuencial:", ejecError);
+        return { error: ejecError.message };
+      }
+      for (const row of ejecOsis || []) {
+        const nro = parseInt(row.nro_osi_secuencial as string, 10);
+        if (!isNaN(nro)) ejecOsiSet.add(nro);
+      }
+      if (!ejecOsis || ejecOsis.length < PAGE_SIZE) break;
+      ejecOffset += PAGE_SIZE;
     }
 
     // 3. Orphans = cert nro_osi values NOT in ejecucion_osi
@@ -1946,6 +1953,193 @@ export async function getOrphanCertificateBatches(): Promise<{
     return { data: orphans };
   } catch (err) {
     console.error("Unexpected error in getOrphanCertificateBatches:", err);
+    return { error: "Error inesperado" };
+  }
+}
+
+/**
+ * Fetches legacy certificates (id_plantilla_certificado = 5) whose nro_osi
+ * exists in ejecucion_osi, plus grand totals for ALL legacy certificates and
+ * their linked carnets across both orphan and OSI-linked groups.
+ */
+export async function getLegacyCertificatesWithOsi(): Promise<{
+  data?: LegacyCertificatesOverview;
+  error?: string;
+}> {
+  const staff = await requirePrismaStaff();
+  if (!staff.ok) return { error: staff.error };
+
+  try {
+    const supabase = await createAdminClient();
+    const PAGE_SIZE = 1000;
+    const BATCH_SIZE = 200;
+
+    // 1. Fetch all ejecucion_osi nro_osi_secuencial values (paginated)
+    const ejecOsiSet = new Set<number>();
+    let ejecOffset = 0;
+    while (true) {
+      const { data: ejecOsis, error: ejecError } = await supabase
+        .from("ejecucion_osi")
+        .select("nro_osi_secuencial")
+        .range(ejecOffset, ejecOffset + PAGE_SIZE - 1);
+      if (ejecError) {
+        console.error("Error fetching ejecucion_osi for legacy overview:", ejecError);
+        return { error: ejecError.message };
+      }
+      for (const row of ejecOsis || []) {
+        const nro = parseInt(row.nro_osi_secuencial as string, 10);
+        if (!isNaN(nro)) ejecOsiSet.add(nro);
+      }
+      if (!ejecOsis || ejecOsis.length < PAGE_SIZE) break;
+      ejecOffset += PAGE_SIZE;
+    }
+
+    // 2. Fetch all legacy certificates (id_plantilla_certificado = 5, paginated)
+    const legacyCerts: Record<string, unknown>[] = [];
+    let certOffset = 0;
+    while (true) {
+      const { data: pageData, error: pageError } = await supabase
+        .from("certificados")
+        .select(
+          `id, nro_osi, fecha_emision, id_curso, snapshot_contenido, id_empresa, id_sede,
+           catalogo_servicios!left(nombre),
+           empresas!left(razon_social),
+           empresa_sedes!left(id, nombre_sede)`,
+        )
+        .eq("id_plantilla_certificado", 5)
+        .order("fecha_emision", { ascending: false })
+        .range(certOffset, certOffset + PAGE_SIZE - 1);
+      if (pageError) {
+        console.error("Error fetching legacy certificates:", pageError);
+        return { error: pageError.message };
+      }
+      if (pageData) legacyCerts.push(...(pageData as Record<string, unknown>[]));
+      if (!pageData || pageData.length < PAGE_SIZE) break;
+      certOffset += PAGE_SIZE;
+    }
+
+    if (legacyCerts.length === 0) {
+      return {
+        data: {
+          linkedBatches: [],
+          linkedCertsCount: 0,
+          linkedCarnetsCount: 0,
+          orphanCertsCount: 0,
+          orphanCarnetsCount: 0,
+          totalAllLegacyCerts: 0,
+          totalAllLegacyCarnets: 0,
+        },
+      };
+    }
+
+    // 3. Fetch linked carnets for all legacy certificates (chunked)
+    const certIds = legacyCerts.map((c) => c.id as number).filter((id) => id != null);
+    const carnetCertIdSet = new Set<number>();
+    for (let i = 0; i < certIds.length; i += BATCH_SIZE) {
+      const chunk = certIds.slice(i, i + BATCH_SIZE);
+      let carnetOffset = 0;
+      while (true) {
+        const { data: carnetPage, error: carnetError } = await supabase
+          .from("carnets")
+          .select("id_certificado")
+          .in("id_certificado", chunk)
+          .range(carnetOffset, carnetOffset + PAGE_SIZE - 1);
+        if (carnetError) {
+          console.error("Error fetching legacy carnets:", carnetError);
+          break;
+        }
+        for (const row of carnetPage || []) {
+          if (row.id_certificado != null) {
+            carnetCertIdSet.add(row.id_certificado as number);
+          }
+        }
+        if (!carnetPage || carnetPage.length < PAGE_SIZE) break;
+        carnetOffset += PAGE_SIZE;
+      }
+    }
+
+    // 4. Separate orphan vs OSI-linked legacy certificates and group linked ones by nro_osi
+    let linkedCertsCount = 0;
+    let linkedCarnetsCount = 0;
+    let orphanCertsCount = 0;
+    let orphanCarnetsCount = 0;
+    const linkedMap = new Map<number, LegacyLinkedBatchSummary>();
+
+    for (const row of legacyCerts) {
+      const certId = row.id as number;
+      const nroOsi = row.nro_osi as number | null;
+      const hasCarnet = carnetCertIdSet.has(certId);
+      const isLinked = nroOsi != null && ejecOsiSet.has(nroOsi);
+
+      if (!isLinked) {
+        orphanCertsCount++;
+        if (hasCarnet) orphanCarnetsCount++;
+        continue;
+      }
+
+      linkedCertsCount++;
+      if (hasCarnet) linkedCarnetsCount++;
+
+      if (!linkedMap.has(nroOsi)) {
+        const courseInfo = row.catalogo_servicios as unknown as { nombre: string } | null;
+        const companyInfo = row.empresas as unknown as { razon_social: string } | null;
+        const sedeInfo = row.empresa_sedes as unknown as { id: number; nombre_sede: string } | null;
+
+        let courseNombre = courseInfo?.nombre || "";
+        if (!courseNombre && row.snapshot_contenido) {
+          try {
+            const parsedSnap =
+              typeof row.snapshot_contenido === "string"
+                ? JSON.parse(row.snapshot_contenido)
+                : (row.snapshot_contenido as Record<string, unknown>);
+            const detalles = parsedSnap?.certificado_detalles as Record<string, unknown> | undefined;
+            const cursoSnap = parsedSnap?.curso as Record<string, unknown> | undefined;
+            courseNombre =
+              (detalles?.title as string) ||
+              (cursoSnap?.name as string) ||
+              "N/A";
+          } catch {
+            courseNombre = "N/A";
+          }
+        }
+
+        linkedMap.set(nroOsi, {
+          nro_osi: nroOsi,
+          course_name: courseNombre || "N/A",
+          current_course_id: (row.id_curso as number) ?? null,
+          fecha_emision: (row.fecha_emision as string) || "",
+          participant_count: 0,
+          carnet_count: 0,
+          company_name: companyInfo?.razon_social || "N/A",
+          id_empresa: (row.id_empresa as number) ?? null,
+          current_sede_name: sedeInfo?.nombre_sede ?? null,
+        });
+      }
+
+      const entry = linkedMap.get(nroOsi)!;
+      entry.participant_count++;
+      if (hasCarnet) entry.carnet_count++;
+    }
+
+    const linkedBatches = Array.from(linkedMap.values()).sort(
+      (a, b) =>
+        new Date(b.fecha_emision).getTime() -
+        new Date(a.fecha_emision).getTime(),
+    );
+
+    return {
+      data: {
+        linkedBatches,
+        linkedCertsCount,
+        linkedCarnetsCount,
+        orphanCertsCount,
+        orphanCarnetsCount,
+        totalAllLegacyCerts: linkedCertsCount + orphanCertsCount,
+        totalAllLegacyCarnets: linkedCarnetsCount + orphanCarnetsCount,
+      },
+    };
+  } catch (err) {
+    console.error("Unexpected error in getLegacyCertificatesWithOsi:", err);
     return { error: "Error inesperado" };
   }
 }

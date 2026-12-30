@@ -2050,6 +2050,28 @@ export interface OrphanBatchSummary {
   is_legacy: boolean;
 }
 
+export interface LegacyLinkedBatchSummary {
+  nro_osi: number;
+  course_name: string;
+  current_course_id: number | null;
+  fecha_emision: string;
+  participant_count: number;
+  carnet_count: number;
+  company_name: string;
+  id_empresa: number | null;
+  current_sede_name: string | null;
+}
+
+export interface LegacyCertificatesOverview {
+  linkedBatches: LegacyLinkedBatchSummary[];
+  linkedCertsCount: number;
+  linkedCarnetsCount: number;
+  orphanCertsCount: number;
+  orphanCarnetsCount: number;
+  totalAllLegacyCerts: number;
+  totalAllLegacyCarnets: number;
+}
+
 export interface EmpresaSedeOption {
   id: number;
   nombre_sede: string;

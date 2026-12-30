@@ -1,26 +1,51 @@
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import {
   getOrphanCertificateBatches,
+  getLegacyCertificatesWithOsi,
   setOrphanBatchVisibility,
   getSedesForEmpresa,
   assignSedeToOrphanBatch,
   getCatalogoCoursesForOrphanBatch,
   assignCourseToOrphanBatch,
 } from "@/app/actions/cliente-portal";
-import type { OrphanBatchSummary, EmpresaSedeOption, CatalogoCourseOption } from "@/types";
-import { Loader2, Eye, EyeOff, RefreshCw, FileStack, AlertCircle, Search, MapPin, ChevronDown, BookOpen, Archive } from "lucide-react";
+import type {
+  OrphanBatchSummary,
+  LegacyCertificatesOverview,
+  EmpresaSedeOption,
+  CatalogoCourseOption,
+} from "@/types";
+import {
+  Loader2,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  FileStack,
+  AlertCircle,
+  Search,
+  MapPin,
+  ChevronDown,
+  BookOpen,
+  Archive,
+  CheckCircle2,
+  IdCard,
+} from "lucide-react";
 
 type OrphanFilterMode = "all" | "legacy" | "no_course" | "no_sede";
+type ActiveTab = "orphans" | "legacy_linked";
 
 export function OrphanBatchesClient() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>("orphans");
   const [batches, setBatches] = useState<OrphanBatchSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [legacyOverview, setLegacyOverview] =
+    useState<LegacyCertificatesOverview | null>(null);
+  const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [linkedSearchQuery, setLinkedSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<OrphanFilterMode>("all");
 
   // Per-row sede dropdown state: which nro_osi is currently open
@@ -42,20 +67,40 @@ export function OrphanBatchesClient() {
     setLoading(true);
     setError(null);
     try {
-      const result = await getOrphanCertificateBatches();
-      if (result.error) {
-        setError(result.error);
+      const [orphanResult, legacyResult] = await Promise.all([
+        getOrphanCertificateBatches(),
+        getLegacyCertificatesWithOsi(),
+      ]);
+
+      const errors: string[] = [];
+      if (orphanResult.error) {
+        errors.push(orphanResult.error);
       } else {
-        setBatches(result.data || []);
+        setBatches(orphanResult.data || []);
+      }
+
+      if (legacyResult.error) {
+        errors.push(legacyResult.error);
+      } else if (legacyResult.data) {
+        setLegacyOverview(legacyResult.data);
+      }
+
+      if (errors.length > 0) {
+        setError(errors.join(" · "));
       }
     } catch (err) {
-      setError("Error al cargar los lotes sin OSI");
+      setError("Error al cargar los lotes y certificados antiguos");
       console.error(err);
     } finally {
       setLoading(false);
       setLoaded(true);
     }
   }, []);
+
+  // Auto-load both orphan batches and OSI-linked legacy certificates on mount
+  useEffect(() => {
+    void fetchBatches();
+  }, [fetchBatches]);
 
   const handleToggle = useCallback(
     async (nroOsi: number, currentVisible: boolean) => {
@@ -230,15 +275,28 @@ export function OrphanBatchesClient() {
   };
 
   const counts = useMemo(() => {
+    let totalCerts = 0;
     let legacy = 0;
+    let legacyCerts = 0;
     let noCourse = 0;
     let noSede = 0;
     for (const b of batches) {
-      if (b.is_legacy) legacy++;
+      totalCerts += b.participant_count;
+      if (b.is_legacy) {
+        legacy++;
+        legacyCerts += b.participant_count;
+      }
       if (b.current_course_id === null) noCourse++;
       if (b.current_sede_id === null) noSede++;
     }
-    return { total: batches.length, legacy, noCourse, noSede };
+    return {
+      total: batches.length,
+      totalCerts,
+      legacy,
+      legacyCerts,
+      noCourse,
+      noSede,
+    };
   }, [batches]);
 
   // Filter batches by mode + search query
@@ -257,17 +315,51 @@ export function OrphanBatchesClient() {
     });
   }, [batches, filterMode, searchQuery]);
 
+  const filteredCertCount = useMemo(
+    () => filteredBatches.reduce((sum, b) => sum + b.participant_count, 0),
+    [filteredBatches],
+  );
+
+  const filteredLinkedBatches = useMemo(() => {
+    const list = legacyOverview?.linkedBatches || [];
+    const q = linkedSearchQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (b) =>
+        b.company_name.toLowerCase().includes(q) ||
+        b.course_name.toLowerCase().includes(q) ||
+        (b.current_sede_name || "").toLowerCase().includes(q) ||
+        String(b.nro_osi).includes(q),
+    );
+  }, [legacyOverview, linkedSearchQuery]);
+
+  const filteredLinkedCertCount = useMemo(
+    () => filteredLinkedBatches.reduce((sum, b) => sum + b.participant_count, 0),
+    [filteredLinkedBatches],
+  );
+
+  const filteredLinkedCarnetCount = useMemo(
+    () => filteredLinkedBatches.reduce((sum, b) => sum + b.carnet_count, 0),
+    [filteredLinkedBatches],
+  );
+
+  const totalAllLegacyCerts =
+    legacyOverview?.totalAllLegacyCerts ?? counts.legacyCerts;
+  const totalAllLegacyCarnets = legacyOverview?.totalAllLegacyCarnets ?? 0;
+  const linkedBatchesCount = legacyOverview?.linkedBatches.length ?? 0;
+  const linkedCertsCount = legacyOverview?.linkedCertsCount ?? 0;
+  const linkedCarnetsCount = legacyOverview?.linkedCarnetsCount ?? 0;
+
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2 text-gray-900">
             <FileStack className="w-6 h-6 text-amber-600" />
-            Lotes sin OSI en PRISMA — Visibilidad Cliente
+            Lotes sin OSI y Certificados Antiguos
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Certificados con nro_osi que no existen en ejecucion_osi.
-            Herramienta administrativa para gestionar visibilidad y sede.
+            Control administrativo de visibilidad para lotes sin OSI en PRISMA y seguimiento total de certificados antiguos (con y sin OSI).
           </p>
         </div>
         <button
@@ -280,7 +372,7 @@ export function OrphanBatchesClient() {
           ) : (
             <RefreshCw className="w-4 h-4" />
           )}
-          {loaded ? "Actualizar" : "Cargar lotes"}
+          Actualizar
         </button>
       </div>
 
@@ -291,14 +383,124 @@ export function OrphanBatchesClient() {
         </div>
       )}
 
-      {loaded && !loading && batches.length === 0 && !error && (
+      {loading && !loaded && (
+        <div className="flex flex-col items-center justify-center py-16 text-gray-500 gap-3 rounded-lg border border-gray-200 bg-white">
+          <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+          <p className="text-sm font-medium">
+            Cargando lotes sin OSI y certificados antiguos...
+          </p>
+        </div>
+      )}
+
+      {loaded && (
+        <>
+          {/* Grand-total summary cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-lg border border-indigo-300 bg-gradient-to-br from-indigo-50 to-white px-4 py-3">
+              <p className="text-xs font-semibold text-indigo-800 uppercase tracking-wider flex items-center gap-1.5">
+                <Archive className="w-3.5 h-3.5" />
+                Total Certificados Antiguos
+              </p>
+              <p className="mt-1 text-2xl font-bold text-indigo-950">
+                {totalAllLegacyCerts.toLocaleString("es-VE")}
+              </p>
+              <p className="text-xs text-indigo-700/90 mt-0.5">
+                {(counts.legacy + linkedBatchesCount).toLocaleString("es-VE")} lote(s) ·{" "}
+                {totalAllLegacyCarnets.toLocaleString("es-VE")} carnets
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-4 py-3">
+              <p className="text-xs font-medium text-indigo-700 uppercase tracking-wider flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5" />
+                Antiguos sin OSI
+              </p>
+              <p className="mt-1 text-2xl font-bold text-indigo-900">
+                {counts.legacyCerts.toLocaleString("es-VE")}
+              </p>
+              <p className="text-xs text-indigo-700/80 mt-0.5">
+                en {counts.legacy.toLocaleString("es-VE")} lote(s)
+                {legacyOverview
+                  ? ` · ${legacyOverview.orphanCarnetsCount.toLocaleString("es-VE")} carnets`
+                  : ""}
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 px-4 py-3">
+              <p className="text-xs font-medium text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Antiguos con OSI en PRISMA
+              </p>
+              <p className="mt-1 text-2xl font-bold text-emerald-950">
+                {linkedCertsCount.toLocaleString("es-VE")}
+              </p>
+              <p className="text-xs text-emerald-800/80 mt-0.5">
+                en {linkedBatchesCount.toLocaleString("es-VE")} lote(s) ·{" "}
+                {linkedCarnetsCount.toLocaleString("es-VE")} carnets
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-gray-200 bg-white px-4 py-3">
+              <p className="text-xs font-medium text-gray-500 uppercase tracking-wider">
+                Lotes sin OSI (todos)
+              </p>
+              <p className="mt-1 text-2xl font-bold text-gray-900">
+                {counts.total.toLocaleString("es-VE")}
+              </p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {counts.noCourse.toLocaleString("es-VE")} sin curso ·{" "}
+                {counts.noSede.toLocaleString("es-VE")} sin sede
+              </p>
+            </div>
+          </div>
+
+          {/* Tabs */}
+          <div className="border-b border-gray-200">
+            <nav className="-mb-px flex flex-wrap gap-4" aria-label="Tabs">
+              <button
+                type="button"
+                onClick={() => setActiveTab("orphans")}
+                className={`inline-flex items-center gap-2 border-b-2 px-1 py-3 text-sm font-medium transition-colors ${
+                  activeTab === "orphans"
+                    ? "border-indigo-600 text-indigo-700"
+                    : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
+                }`}
+              >
+                <FileStack className="w-4 h-4" />
+                <span>Sin OSI en PRISMA</span>
+                <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-700">
+                  {counts.total} lotes
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("legacy_linked")}
+                className={`inline-flex items-center gap-2 border-b-2 px-1 py-3 text-sm font-medium transition-colors ${
+                  activeTab === "legacy_linked"
+                    ? "border-emerald-600 text-emerald-700"
+                    : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
+                }`}
+              >
+                <Archive className="w-4 h-4" />
+                <span>Antiguos con OSI en PRISMA</span>
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                  {linkedBatchesCount} lotes · {linkedCertsCount.toLocaleString("es-VE")} cert.
+                </span>
+              </button>
+            </nav>
+          </div>
+        </>
+      )}
+
+      {loaded && activeTab === "orphans" && batches.length === 0 && !error && (
         <div className="text-center py-12 text-gray-500">
           <FileStack className="w-12 h-12 mx-auto mb-3 text-gray-300" />
           <p>No hay lotes sin OSI. Todos los certificados tienen un OSI válido.</p>
         </div>
       )}
 
-      {batches.length > 0 && (
+      {loaded && activeTab === "orphans" && batches.length > 0 && (
         <>
           {/* Search bar & filter pills */}
           <div className="flex flex-wrap items-center gap-3">
@@ -335,7 +537,7 @@ export function OrphanBatchesClient() {
                 }`}
               >
                 <Archive className="w-3 h-3" />
-                Legacy ({counts.legacy})
+                Antiguos ({counts.legacy} lotes · {counts.legacyCerts.toLocaleString("es-VE")} cert.)
               </button>
               <button
                 type="button"
@@ -364,7 +566,8 @@ export function OrphanBatchesClient() {
             </div>
 
             <span className="text-sm text-gray-500 ml-auto">
-              Mostrando {filteredBatches.length} de {batches.length} lote(s)
+              Mostrando {filteredBatches.length} de {batches.length} lote(s) ·{" "}
+              {filteredCertCount.toLocaleString("es-VE")} cert.
             </span>
           </div>
 
@@ -407,7 +610,7 @@ export function OrphanBatchesClient() {
                         {batch.is_legacy && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-indigo-100 text-indigo-700">
                             <Archive className="w-2.5 h-2.5" />
-                            Legacy
+                            Antiguo
                           </span>
                         )}
                       </div>
@@ -622,6 +825,111 @@ export function OrphanBatchesClient() {
             </div>
           )}
         </>
+      )}
+
+      {loaded && activeTab === "legacy_linked" && (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-xs text-emerald-900 flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 flex-shrink-0" />
+            <p>
+              Estos certificados antiguos (del sistema anterior) sí tienen un número de OSI registrado en PRISMA. Se muestran aquí como vista de seguimiento para llevar el control total de certificados y carnets antiguos.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[240px] max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <input
+                type="text"
+                value={linkedSearchQuery}
+                onChange={(e) => setLinkedSearchQuery(e.target.value)}
+                placeholder="Buscar por empresa, curso, sede o nro OSI..."
+                className="w-full pl-9 pr-4 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+              />
+            </div>
+
+            <span className="text-sm text-gray-500 ml-auto">
+              Mostrando {filteredLinkedBatches.length} de {linkedBatchesCount} lote(s) ·{" "}
+              {filteredLinkedCertCount.toLocaleString("es-VE")} cert. ·{" "}
+              {filteredLinkedCarnetCount.toLocaleString("es-VE")} carnets
+            </span>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-gray-200">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    OSI #
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    Curso
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    Empresa
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    Sede
+                  </th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    Certificados
+                  </th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    Carnets
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+                    Fecha Emisión
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 bg-white">
+                {filteredLinkedBatches.map((batch) => (
+                  <tr key={batch.nro_osi} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 text-sm font-medium text-gray-900">
+                      <div className="flex items-center gap-2">
+                        <span>{batch.nro_osi}</span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-emerald-100 text-emerald-800">
+                          En PRISMA
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-800 font-medium">
+                      {batch.course_name}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-700">
+                      {batch.company_name}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-600">
+                      {batch.current_sede_name || (
+                        <span className="text-gray-400">Sin sede</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 font-semibold text-right">
+                      {batch.participant_count}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-700 text-right">
+                      <span className="inline-flex items-center gap-1 justify-end">
+                        <IdCard className="w-3.5 h-3.5 text-gray-400" />
+                        {batch.carnet_count}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-700">
+                      {formatDate(batch.fecha_emision)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {filteredLinkedBatches.length === 0 && (
+            <div className="text-center py-8 text-gray-500 text-sm">
+              {linkedSearchQuery
+                ? "No se encontraron lotes de certificados antiguos con esa búsqueda."
+                : "No hay certificados antiguos asociados a OSIs en PRISMA."}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Click-away overlay to close open dropdowns */}
